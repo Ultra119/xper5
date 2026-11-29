@@ -102,14 +102,14 @@ jobs:
               GK=true
             fi
 
-            # root-ksu: trigger on ksu scripts/device headers change OR missing kernelsu.ko
-            if match '^(root/ksu/|device/sog05-5\.4\.210/(kernel_config|Module\.symvers|kheaders\.tar\.xz|kallsyms\.gz)$)' \
+            # root-ksu: trigger on ksu build/patch scripts or device headers change OR missing kernelsu.ko
+            if match '^(root/ksu/(patch_ksu|resolve_symbols)\.py|device/sog05-5\.4\.210/(kernel_config|Module\.symvers|kheaders\.tar\.xz|kallsyms\.gz))$' \
                || ! has_asset kernelsu.ko; then
               RK=true
             fi
 
-            # root-exploit: trigger on root/exploit change OR missing exploit_static
-            if match '^root/exploit/' || ! has_asset exploit_static; then
+            # root-exploit: trigger on root/exploit Makefile/src change OR missing exploit_static
+            if match '^root/exploit/(Makefile|src/)' || ! has_asset exploit_static; then
               RE=true
             fi
 
