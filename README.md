@@ -51,7 +51,7 @@ bash root.sh
 
 ## 2. Booting a Custom Kernel via `kexec` (Minimal Kernel + Shell)
 
-Compiled binaries (`Image.xperia`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`, `initrd_android.img`, `initrd_shell.img`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest) — either let `bash deploy.sh` download them automatically, or grab the single **`xper5-prebuilts.zip`** and unzip it at the repo root.
+Compiled binaries (`Image.xperia`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`, `initrd_android.img`, `initrd_shell.img`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest) — either let `bash deploy.sh` download them automatically, or grab the single **`xper5-prebuilts-all-in-one.zip`** and unzip it at the repo root.
 
 ```bash
 # 1. Deploy to /data/kexec/ (auto-downloads latest release assets if needed; pass --kernel /path/to/Image for your own kernel):
