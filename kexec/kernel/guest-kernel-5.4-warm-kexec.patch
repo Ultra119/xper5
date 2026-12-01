@@ -195,117 +195,390 @@ index 955e06c5d..184c50d23 100644
  		QMP_INFO(mdev->ilc, "Set to link negotiation\n");
  		send_irq(mdev);
  		break;
+diff --git a/drivers/soc/qcom/smp2p.c b/drivers/soc/qcom/smp2p.c
+index 508d39ce1..e66fff511 100644
+--- a/drivers/soc/qcom/smp2p.c
++++ b/drivers/soc/qcom/smp2p.c
+@@ -18,6 +18,7 @@
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+ #include <linux/spinlock.h>
++#include <linux/mutex.h>
+ #include <linux/pm_wakeup.h>
+ 
+ #include <linux/ipc_logging.h>
+@@ -145,6 +146,7 @@ struct qcom_smp2p {
+ 	bool ssr_ack_enabled;
+ 	bool ssr_ack;
+ 	bool open;
++	bool suppress_unenabled;
+ 
+ 	unsigned local_pid;
+ 	unsigned remote_pid;
+@@ -160,8 +162,12 @@ struct qcom_smp2p {
+ 
+ 	struct list_head inbound;
+ 	struct list_head outbound;
++	struct list_head list;
+ };
+ 
++static LIST_HEAD(qcom_smp2p_list);
++static DEFINE_MUTEX(qcom_smp2p_list_lock);
++
+ static void *ilc;
+ #define SMP2P_LOG_PAGE_CNT 2
+ #define SMP2P_INFO(x, ...)	\
+@@ -283,6 +289,8 @@ static void qcom_smp2p_notify_in(struct qcom_smp2p *smp2p)
+ 			continue;
+ 
+ 		for_each_set_bit(i, &status, 32) {
++			if (smp2p->suppress_unenabled && !test_bit(i, entry->irq_enabled))
++				continue;
+ 			if ((val & BIT(i) && test_bit(i, entry->irq_rising)) ||
+ 			    (!(val & BIT(i)) && test_bit(i, entry->irq_falling))) {
+ 				irq_pin = irq_find_mapping(entry->domain, i);
+@@ -683,9 +691,17 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
+ 
+ 	enable_irq_wake(smp2p->irq);
+ 
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_add_tail(&smp2p->list, &qcom_smp2p_list);
++	mutex_unlock(&qcom_smp2p_list_lock);
++
+ 	return 0;
+ 
+ unreg_ws:
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_del(&smp2p->list);
++	mutex_unlock(&qcom_smp2p_list_lock);
++
+ 	wakeup_source_unregister(smp2p->ws);
+ 
+ unwind_interfaces:
+@@ -711,6 +727,75 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
+ 	return -EINVAL;
+ }
+ 
++
++
++void qcom_smp2p_warm_kexec_quiesce(unsigned int remote_pid, bool enable)
++{
++	struct qcom_smp2p *smp2p;
++
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_for_each_entry(smp2p, &qcom_smp2p_list, list) {
++		if (smp2p->remote_pid == remote_pid)
++			smp2p->suppress_unenabled = enable;
++	}
++	mutex_unlock(&qcom_smp2p_list_lock);
++}
++EXPORT_SYMBOL_GPL(qcom_smp2p_warm_kexec_quiesce);
++
++void qcom_smp2p_warm_kexec_reset(unsigned int remote_pid)
++{
++	struct qcom_smp2p *smp2p;
++	struct smp2p_entry *entry;
++	size_t size;
++	int i;
++
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_for_each_entry(smp2p, &qcom_smp2p_list, list) {
++		if (smp2p->remote_pid != remote_pid)
++			continue;
++
++		if (!smp2p->in) {
++			struct smp2p_smem_item *in;
++
++			in = qcom_smem_get(smp2p->remote_pid,
++					   smp2p->smem_items[SMP2P_INBOUND],
++					   &size);
++			if (!IS_ERR_OR_NULL(in))
++				smp2p->in = in;
++		}
++
++		if (smp2p->in) {
++			for (i = 0; i < SMP2P_MAX_ENTRY; i++)
++				writel(0, &smp2p->in->entries[i].value);
++			wmb();
++
++			if (smp2p->out) {
++				bool rdone = !!(smp2p->in->flags &
++						BIT(SMP2P_FLAGS_RESTART_DONE_BIT));
++				u32 val = smp2p->out->flags &
++					  ~BIT(SMP2P_FLAGS_RESTART_ACK_BIT);
++				if (rdone)
++					val |= BIT(SMP2P_FLAGS_RESTART_ACK_BIT);
++				smp2p->ssr_ack = rdone;
++				smp2p->out->flags = val;
++				wmb();
++			}
++		}
++
++		list_for_each_entry(entry, &smp2p->inbound, node) {
++			entry->last_value = 0;
++			bitmap_zero(entry->irq_pending, 32);
++		}
++		smp2p->suppress_unenabled = false;
++		mb();
++		dev_info(smp2p->dev,
++			 "warm-kexec: reset inbound SMP2P state for remote_pid=%u (in=%p)\n",
++			 remote_pid, smp2p->in);
++	}
++	mutex_unlock(&qcom_smp2p_list_lock);
++}
++EXPORT_SYMBOL_GPL(qcom_smp2p_warm_kexec_reset);
++
+ static int qcom_smp2p_remove(struct platform_device *pdev)
+ {
+ 	struct qcom_smp2p *smp2p = platform_get_drvdata(pdev);
 diff --git a/drivers/soc/qcom/subsys-pil-tz.c b/drivers/soc/qcom/subsys-pil-tz.c
-index 535a21f52..7d5e42a45 100644
+index 535a21f52..cf3a4751e 100644
 --- a/drivers/soc/qcom/subsys-pil-tz.c
 +++ b/drivers/soc/qcom/subsys-pil-tz.c
-@@ -104,6 +104,7 @@ struct pil_tz_data {
+@@ -29,6 +29,9 @@
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+ 
++extern void qcom_smp2p_warm_kexec_quiesce(unsigned int remote_pid, bool enable);
++extern void qcom_smp2p_warm_kexec_reset(unsigned int remote_pid);
++
+ #include "peripheral-loader.h"
+ 
+ #define PIL_TZ_AVG_BW  0
+@@ -104,6 +107,9 @@ struct pil_tz_data {
  	bool boot_enabled;
  	bool enable_bus_scaling;
  	bool keep_proxy_regs_on;
 +	bool warm_kexec_shutdown_done;
++	bool warm_kexec_booting;
++	bool warm_kexec_boot_crashed;
  	struct completion err_ready;
  	struct completion stop_ack;
  	struct completion shutdown_ack;
-@@ -602,6 +603,96 @@ static int pil_init_image_trusted(struct pil_desc *pil,
- 	if (d->subsys_desc.no_auth)
- 		return 0;
+@@ -807,12 +813,156 @@ static int subsys_shutdown(const struct subsys_desc *subsys, bool force_stop)
+ 	return 0;
+ }
  
-+	if (!d->warm_kexec_shutdown_done &&
-+	    d->subsys_desc.name &&
-+	    (!strcmp(d->subsys_desc.name, "adsp") ||
-+	     !strcmp(d->subsys_desc.name, "cdsp") ||
-+	     !strcmp(d->subsys_desc.name, "slpi"))) {
-+		u32 sd_ret;
-+		unsigned long ack_ret = 0;
++static int subsys_warm_kexec_pre_shutdown(struct pil_tz_data *d)
++{
++	struct pil_desc *pil = &d->desc;
++	static const unsigned int glink_items[] = { 478, 479, 480 };
++	unsigned int rpid = 0;
++	unsigned long ack_ret = 0;
++	u32 sd_ret;
++	int ret, gi;
 +
-+		d->warm_kexec_shutdown_done = true;
-+		if (d->state && d->stop_ack_irq) {
-+			reinit_completion(&d->stop_ack);
-+			enable_irq(d->stop_ack_irq);
-+			pr_info("warm-kexec: %s asserting SMP2P force_stop (bit=%d)\n",
-+				d->subsys_desc.name, d->force_stop_bit);
-+			qcom_smem_state_update_bits(d->state,
-+				BIT(d->force_stop_bit),
-+				BIT(d->force_stop_bit));
-+			ack_ret = wait_for_completion_timeout(&d->stop_ack,
-+				msecs_to_jiffies(2000));
-+			qcom_smem_state_update_bits(d->state,
-+				BIT(d->force_stop_bit), 0);
-+			disable_irq(d->stop_ack_irq);
-+			pr_info("warm-kexec: %s stop_ack wait ret=%lu\n",
-+				d->subsys_desc.name, ack_ret);
-+			if (!ack_ret) {
-+				pr_err("warm-kexec: %s timed out on stop_ack, aborting pas_shutdown safely\n",
-+				       d->subsys_desc.name);
-+				return -ETIMEDOUT;
-+			}
-+		} else {
-+			pr_err("warm-kexec: %s missing state=%p or stop_ack_irq=%d, aborting safely\n",
-+			       d->subsys_desc.name, d->state, d->stop_ack_irq);
-+			return -ENODEV;
-+		}
++	if (d->warm_kexec_shutdown_done || d->subsys_desc.no_auth || !d->subsys_desc.name)
++		return 0;
 +
-+		ret = enable_regulators(d, pil->dev, d->regs, d->reg_count, false);
-+		if (ret)
-+			return ret;
-+		ret = prepare_enable_clocks(pil->dev, d->clks, d->clk_count);
-+		if (ret) {
-+			disable_regulators(d, d->regs, d->reg_count, false);
-+			return ret;
-+		}
++	if (!strcmp(d->subsys_desc.name, "adsp"))
++		rpid = 2;
++	else if (!strcmp(d->subsys_desc.name, "slpi"))
++		rpid = 3;
++	else if (!strcmp(d->subsys_desc.name, "cdsp"))
++		rpid = 5;
++	else
++		return 0;
 +
-+		pr_info("warm-kexec: %s (pas_id=%u) calling qcom_scm_pas_shutdown after stop_ack\n",
-+			d->subsys_desc.name, d->pas_id);
-+		sd_ret = qcom_scm_pas_shutdown(d->pas_id);
-+		pr_info("warm-kexec: %s (pas_id=%u) qcom_scm_pas_shutdown returned %u\n",
-+			d->subsys_desc.name, d->pas_id, sd_ret);
++	d->warm_kexec_shutdown_done = true;
 +
-+		disable_unprepare_clocks(d->clks, d->clk_count);
-+		disable_regulators(d, d->regs, d->reg_count, false);
-+
-+		if (sd_ret) {
-+			pr_err("warm-kexec: %s pas_shutdown failed (%u), aborting to prevent Stage-2 fault\n",
-+			       d->subsys_desc.name, sd_ret);
-+			return -EIO;
-+		}
-+
-+		/* Reset stale warm-kexec GLINK SMEM descriptor & FIFOs while DSP is in reset */
-+		{
-+			static const unsigned int glink_items[] = { 478, 479, 480 };
-+			unsigned int rpid = 0;
-+			int gi;
-+
-+			if (!strcmp(d->subsys_desc.name, "modem"))
-+				rpid = 1;
-+			else if (!strcmp(d->subsys_desc.name, "adsp"))
-+				rpid = 2;
-+			else if (!strcmp(d->subsys_desc.name, "slpi"))
-+				rpid = 3;
-+			else if (!strcmp(d->subsys_desc.name, "cdsp"))
-+				rpid = 5;
-+
-+			if (rpid) {
-+				for (gi = 0; gi < ARRAY_SIZE(glink_items); gi++) {
-+					size_t sz = 0;
-+					void *ptr = qcom_smem_get(rpid, glink_items[gi], &sz);
-+					if (!IS_ERR_OR_NULL(ptr) && sz > 0) {
-+						memset_io(ptr, 0, sz);
-+						pr_info("warm-kexec: %s cleared SMEM item %u (%zu bytes) rpid=%u\n",
-+							d->subsys_desc.name, glink_items[gi], sz, rpid);
-+					}
-+				}
-+				wmb();
-+			}
-+		}
-+		d->subsys_desc.ignore_ssr_failure = true;
++	if (!d->state || !d->stop_ack_irq) {
++		pr_err("warm-kexec: %s missing state=%p or stop_ack_irq=%d, aborting safely\n",
++		       d->subsys_desc.name, d->state, d->stop_ack_irq);
++		return -ENODEV;
 +	}
 +
- 	ret = scm_pas_enable_bw();
- 	if (ret)
++	qcom_smp2p_warm_kexec_quiesce(rpid, true);
++	reinit_completion(&d->stop_ack);
++	enable_irq(d->stop_ack_irq);
++	pr_info("warm-kexec: %s asserting SMP2P force_stop (bit=%d)\n",
++		d->subsys_desc.name, d->force_stop_bit);
++	qcom_smem_state_update_bits(d->state,
++				    BIT(d->force_stop_bit),
++				    BIT(d->force_stop_bit));
++	ack_ret = wait_for_completion_timeout(&d->stop_ack,
++					      msecs_to_jiffies(2000));
++	qcom_smem_state_update_bits(d->state,
++				    BIT(d->force_stop_bit), 0);
++	disable_irq(d->stop_ack_irq);
++	pr_info("warm-kexec: %s stop_ack wait ret=%lu\n",
++		d->subsys_desc.name, ack_ret);
++	if (!ack_ret) {
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		pr_err("warm-kexec: %s timed out on stop_ack, aborting pas_shutdown safely\n",
++		       d->subsys_desc.name);
++		return -ETIMEDOUT;
++	}
++
++	ret = do_bus_scaling_request(pil, 1);
++	if (ret) {
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = enable_regulators(d, pil->dev, d->proxy_regs, d->proxy_reg_count, true);
++	if (ret) {
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = prepare_enable_clocks(pil->dev, d->proxy_clks, d->proxy_clk_count);
++	if (ret) {
++		disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = enable_regulators(d, pil->dev, d->regs, d->reg_count, false);
++	if (ret) {
++		disable_unprepare_clocks(d->proxy_clks, d->proxy_clk_count);
++		disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = prepare_enable_clocks(pil->dev, d->clks, d->clk_count);
++	if (ret) {
++		disable_regulators(d, d->regs, d->reg_count, false);
++		disable_unprepare_clocks(d->proxy_clks, d->proxy_clk_count);
++		disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++
++	pr_info("warm-kexec: %s (pas_id=%u) calling qcom_scm_pas_shutdown after stop_ack\n",
++		d->subsys_desc.name, d->pas_id);
++	sd_ret = qcom_scm_pas_shutdown(d->pas_id);
++	pr_info("warm-kexec: %s (pas_id=%u) qcom_scm_pas_shutdown returned %u\n",
++		d->subsys_desc.name, d->pas_id, sd_ret);
++
++	disable_unprepare_clocks(d->clks, d->clk_count);
++	disable_regulators(d, d->regs, d->reg_count, false);
++	disable_unprepare_clocks(d->proxy_clks, d->proxy_clk_count);
++	disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++	do_bus_scaling_request(pil, 0);
++
++	if (sd_ret) {
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		pr_err("warm-kexec: %s pas_shutdown failed (%u), aborting to prevent Stage-2 fault\n",
++		       d->subsys_desc.name, sd_ret);
++		return -EIO;
++	}
++
++	/* Reset stale warm-kexec GLINK SMEM descriptor & FIFOs + inbound SMP2P while DSP is in reset */
++	for (gi = 0; gi < ARRAY_SIZE(glink_items); gi++) {
++		size_t sz = 0;
++		void *ptr = qcom_smem_get(rpid, glink_items[gi], &sz);
++		if (!IS_ERR_OR_NULL(ptr) && sz > 0) {
++			memset_io(ptr, 0, sz);
++			pr_info("warm-kexec: %s cleared SMEM item %u (%zu bytes) rpid=%u\n",
++				d->subsys_desc.name, glink_items[gi], sz, rpid);
++		}
++	}
++	wmb();
++	qcom_smp2p_warm_kexec_reset(rpid);
++	d->subsys_desc.ignore_ssr_failure = true;
++	return 0;
++}
++
++static unsigned int subsys_warm_kexec_rpid(const char *name)
++{
++	if (!name)
++		return 0;
++	if (!strcmp(name, "adsp"))
++		return 2;
++	if (!strcmp(name, "slpi"))
++		return 3;
++	if (!strcmp(name, "cdsp"))
++		return 5;
++	return 0;
++}
++
+ static int subsys_powerup(const struct subsys_desc *subsys)
+ {
+ 	struct pil_tz_data *d = subsys_to_data(subsys);
++	unsigned int warm_rpid = d->subsys_desc.no_auth ? 0 :
++				 subsys_warm_kexec_rpid(d->subsys_desc.name);
++	bool can_retry_warm = !d->warm_kexec_shutdown_done && warm_rpid;
+ 	int ret = 0;
+ 
++	ret = subsys_warm_kexec_pre_shutdown(d);
++	if (ret)
++		return ret;
++
++retry_warm_kexec:
+ 	reinit_completion(&d->err_ready);
++	WRITE_ONCE(d->warm_kexec_boot_crashed, false);
+ 
+ 	if (d->stop_ack_irq)
+ 		reinit_completion(&d->stop_ack);
+@@ -820,17 +970,33 @@ static int subsys_powerup(const struct subsys_desc *subsys)
+ 	d->desc.fw_name = subsys->fw_name;
+ 	ret = pil_boot(&d->desc);
+ 	if (ret) {
+-		pr_err("pil_boot failed for %s\n",  d->subsys_desc.name);
++		pr_err("pil_boot failed for %s\n", d->subsys_desc.name);
  		return ret;
+ 	}
+ 
+ 	pr_info("pil_boot is successful from %s and waiting for error ready\n",
+-				d->subsys_desc.name);
++		d->subsys_desc.name);
++	WRITE_ONCE(d->warm_kexec_booting, can_retry_warm);
++	smp_wmb();
+ 	subsys_enable_all_irqs(d);
+ 	ret = wait_for_err_ready(d);
++	WRITE_ONCE(d->warm_kexec_booting, false);
++	smp_rmb();
++
++	if (!ret && READ_ONCE(d->warm_kexec_boot_crashed)) {
++		pr_info("warm-kexec: %s crashed during first boot (peer GLINK sync), retrying cleanly\n",
++			d->subsys_desc.name);
++		subsys_disable_all_irqs(d);
++		pil_shutdown(&d->desc);
++		if (warm_rpid)
++			qcom_smp2p_warm_kexec_reset(warm_rpid);
++		can_retry_warm = false;
++		goto retry_warm_kexec;
++	}
++
+ 	if (ret) {
+ 		pr_err("%s failed to get error ready for %s\n", __func__,
+-			d->subsys_desc.name);
++		       d->subsys_desc.name);
+ 		pil_shutdown(&d->desc);
+ 		subsys_disable_all_irqs(d);
+ 	}
+@@ -916,6 +1082,13 @@ static irqreturn_t subsys_err_fatal_intr_handler (int irq, void *drv_data)
+ 							d->subsys_desc.name);
+ 		return IRQ_HANDLED;
+ 	}
++	if (READ_ONCE(d->warm_kexec_booting)) {
++		log_failure_reason(d);
++		WRITE_ONCE(d->warm_kexec_boot_crashed, true);
++		smp_wmb();
++		complete(&d->err_ready);
++		return IRQ_HANDLED;
++	}
+ 	subsys_set_crash_status(d->subsys, CRASH_STATUS_ERR_FATAL);
+ 	log_failure_reason(d);
+ 	subsystem_restart_dev(d->subsys);
+@@ -934,6 +1107,13 @@ static irqreturn_t subsys_wdog_bite_irq_handler(int irq, void *drv_data)
+ 	if (d->subsys_desc.system_debug)
+ 		panic("%s: System ramdump requested. Triggering device restart!\n",
+ 							__func__);
++	if (READ_ONCE(d->warm_kexec_booting)) {
++		log_failure_reason(d);
++		WRITE_ONCE(d->warm_kexec_boot_crashed, true);
++		smp_wmb();
++		complete(&d->err_ready);
++		return IRQ_HANDLED;
++	}
+ 	subsys_set_crash_status(d->subsys, CRASH_STATUS_WDOG_BITE);
+ 	log_failure_reason(d);
+ 	subsystem_restart_dev(d->subsys);
 diff --git a/techpack/audio/soc/core.h b/techpack/audio/soc/core.h
-index fcefe83a1..ebf3c8af2 120000
+index fcefe83a1..8a2fa90df 120000
 --- a/techpack/audio/soc/core.h
 +++ b/techpack/audio/soc/core.h
 @@ -1 +1 @@
@@ -314,7 +587,7 @@ index fcefe83a1..ebf3c8af2 120000
 +../../../drivers/pinctrl/core.h
 \ No newline at end of file
 diff --git a/techpack/audio/soc/pinctrl-utils.h b/techpack/audio/soc/pinctrl-utils.h
-index 6135de470..2761d8367 120000
+index 6135de470..9aab5f24b 120000
 --- a/techpack/audio/soc/pinctrl-utils.h
 +++ b/techpack/audio/soc/pinctrl-utils.h
 @@ -1 +1 @@

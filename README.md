@@ -140,8 +140,8 @@ Status legend: **Yes** = verified working, **No** = not working / masked in curr
 | USB MTP (File Transfer) & USB ADB | **Yes** | Native `ffs.mtp` + `ffs.adb` (`VID_0FCE&PID_520D`) in `--ufs` mode |
 | Camera | **No** | Camera HAL & CDSP masked in current baseline |
 | Modem / SIM / Cellular | **No** | Masked; `smp2p` warm-kexec `stop_ack` + EFS WIP |
-| Audio / Sound (Speaker / Mic / 3.5 mm) | **No** | Not working (depends on ADSP pass-#1 SMP2P fix) |
-| Battery Readings / Gauge | **No** | Not working (ADSP `pmic_glink` SMP2P `0x1bb` race WIP) |
+| Audio / Sound (Speaker / Mic / 3.5 mm) | **Yes** | Q6 `apr_audio_svc` + `lahaina-mtp-snd-card` (CS35L41 + WCD938x Jack) + `audioserver` live |
+| Battery Readings / Gauge | **Yes** | ADSP `pmic_glink` (`battery`/`usb`/`wireless`) up in ~0.6 s (`%`, `uV`, `temp`, status) |
 | Fingerprint Scanner | **No** | Not working (depends on QSEE / TEE HAL) |
 | Bluetooth | **?** | Not tested |
 | NFC | **?** | Not tested |

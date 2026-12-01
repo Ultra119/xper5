@@ -98,7 +98,7 @@ if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_
     log "Early ADSP warm-kexec boot starting..."
     $BB echo 1 > /sys/kernel/boot_adsp/boot 2>/dev/kmsg || true
     w=0
-    while [ "$w" -lt 15 ] && [ ! -d /sys/class/power_supply/battery ]; do
+    while [ "$w" -lt 30 ] && [ ! -d /sys/class/power_supply/battery ]; do
         w=$((w + 1))
         $BB usleep 200000 2>/dev/null || $BB sleep 1
     done
@@ -113,6 +113,8 @@ if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_
     fi
     if [ -d /sys/class/power_supply/battery ]; then
         log "ADSP + pmic_glink UP! battery=$($BB cat /sys/class/power_supply/battery/capacity 2>/dev/null)% status=$($BB cat /sys/class/power_supply/battery/status 2>/dev/null) uV=$($BB cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)"
+        # Let ucsi_glink finish its initial DWC3 LPM transition before UDC bind
+        $BB usleep 500000 2>/dev/null || $BB sleep 1
     else
         log "WARN: /sys/class/power_supply/battery not ready after early ADSP boot"
     fi
@@ -156,6 +158,8 @@ else
     BIND_ERR=$($BB echo "$UDC" > $G/UDC 2>&1); BIND_RC=$?
     log "UDC bind [$UDC] rc=$BIND_RC ($BIND_ERR)"
     MODE_ERR=$($BB echo peripheral > /sys/devices/platform/soc/a600000.ssusb/mode 2>&1); MODE_RC=$?
+    $BB echo on > /sys/devices/platform/soc/a600000.ssusb/power/control 2>/dev/null || true
+    $BB echo on > /sys/devices/platform/soc/a600000.ssusb/a600000.dwc3/power/control 2>/dev/null || true
     log "SSUSB mode=peripheral rc=$MODE_RC ($MODE_ERR)"
 
     # Wait up to 3s for usb0 netdev to appear, then configure 192.168.7.2/24 + udhcpd
@@ -332,6 +336,12 @@ $BB mount -t tmpfs -o noexec,nosuid,nodev,mode=0755,uid=0,gid=0 tmpfs /newroot/s
 # 6. Apply Iron-Rule & USB-NBD preservation bind-mounts over /system and /vendor
 $BB mount --bind /dev/.kexec_ovl/fstab.default /newroot/vendor/etc/fstab.default
 $BB mount --bind /dev/.kexec_empty_mods /newroot/vendor/lib/modules
+# Use Sony Lahaina QSSI audio policy XML so Android 13 AudioPolicyManager loads primary HAL out of the box
+if [ -f /newroot/vendor/etc/audio/sku_lahaina_qssi/audio_policy_configuration.xml ] && \
+   [ -f /newroot/vendor/etc/audio/sku_lahaina/audio_policy_configuration.xml ]; then
+    $BB mount --bind /newroot/vendor/etc/audio/sku_lahaina_qssi/audio_policy_configuration.xml \
+                     /newroot/vendor/etc/audio/sku_lahaina/audio_policy_configuration.xml
+fi
 
 # Mask USB gadget teardown services ONLY when usb0/NBD debug gadget is active (NATIVE_USB=0)
 if [ "$NATIVE_USB" -eq 0 ]; then
@@ -513,9 +523,10 @@ $BB mount --move /sys  /newroot/sys
     ticks=0
     while true; do
         ticks=$((ticks + 1))
-        # Ensure DRM/GPU/ION & touchscreen/key input nodes stay accessible across ueventd coldboot
+        # Ensure DRM/GPU/ION, touchscreen/key input, ALSA (/dev/snd/*), and FastRPC nodes stay accessible across devtmpfs/ueventd coldboot
         "$BB" chmod 0666 /dev/dri/card0 /dev/dri/renderD128 /dev/kgsl-3d0 /dev/ion 2>/dev/null || true
-        "$BB" chmod 0660 /dev/input/event* 2>/dev/null || true
+        "$BB" chmod 0660 /dev/input/event* /dev/snd/* 2>/dev/null || true
+        "$BB" chmod 0664 /dev/adsprpc-smd* 2>/dev/null || true
         if [ -d /sys/class/net/usb0 ]; then
             if ! "$BB" ip -4 addr show dev usb0 2>/dev/null | "$BB" grep -q 192.168.7.2; then
                 "$BB" ip addr add 192.168.7.2/24 dev usb0 2>/dev/null || true
