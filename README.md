@@ -143,11 +143,11 @@ Status legend: **Yes** = verified working, **No** = not working / masked in curr
 | Audio / Sound (Speaker / Mic / 3.5 mm) | **Yes** | Q6 `apr_audio_svc` + `lahaina-mtp-snd-card` (CS35L41 + WCD938x Jack) + `audioserver` live |
 | Battery Readings / Gauge | **Yes** | ADSP `pmic_glink` (`battery`/`usb`/`wireless`) up in ~0.6 s (`%`, `uV`, `temp`, status) |
 | Fingerprint Scanner | **No** | Not working (depends on QSEE / TEE HAL) |
-| Bluetooth | **?** | Not tested |
-| NFC | **?** | Not tested |
-| GPS / GNSS | **?** | Not tested |
-| Sensors (Accel / Gyro / Prox / Light) | **?** | Not tested |
-| MicroSD Card | **?** | Not tested |
+| Bluetooth | **Yes** | `STATE_ON` (`BLE_STARTED`, 13 profiles active over `/dev/ttyHS0`, 0 crashes) |
+| NFC | **Yes** | `/dev/pn553` + `nfc_snxxx@1.2` live over I2C (`NCI_Version: 32`, `mState=on`) |
+| GPS / GNSS | **No** | Depends on Modem (`MPSS` / `subsys8`, currently offline: `pm_client_register: -1`) |
+| Sensors (Accel / Gyro / Prox / Light) | **No** | Depends on SLPI (`subsys7`, currently masked in `init_android.sh`) |
+| MicroSD Card | **?** | `mmc1` (`8804000.sdhci`) controller probes cleanly; not yet tested with a physical card |
 | Hardware Keystore / Widevine DRM | **No** | QSEE masked; PureSoft KeyMint RAM patch used for OS boot |
 
 ---
