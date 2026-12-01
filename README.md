@@ -112,7 +112,7 @@ Stock `/data` (`/dev/block/dm-41` on `sda84`) uses hardware `dm-default-key` (`a
    ```sh
    su -c '/data/kexec/boot_kexec.sh --ufs --boot'
    ```
-   `boot_kexec.sh --ufs` re-verifies all 4 pinned `FIEMAP` tables before every boot, packs the ephemeral key + extents in RAM, and auto-boots straight into LineageOS 20.0 (~70 s to desktop). Pass `--hold` if you want to pause at `telnet 192.168.7.2:2323` before `switch_root`.
+   `boot_kexec.sh --ufs` re-verifies all 4 pinned `FIEMAP` tables before every boot, packs the ephemeral key + extents in RAM, and auto-boots straight into LineageOS 20.0 (~29 s to desktop). Pass `--hold` if you want to pause at `telnet 192.168.7.2:2323` before `switch_root`.
 
 ### Option B — PC USB-NBD Boot (Development Fallback)
 
@@ -146,7 +146,7 @@ Status legend: **Yes** = verified working, **No** = not working / masked in curr
 | Bluetooth | **Yes** | `STATE_ON` (`BLE_STARTED`, 13 profiles active over `/dev/ttyHS0`, 0 crashes) |
 | NFC | **Yes** | `/dev/pn553` + `nfc_snxxx@1.2` live over I2C (`NCI_Version: 32`, `mState=on`) |
 | GPS / GNSS | **No** | Depends on Modem (`MPSS` / `subsys8`, currently offline: `pm_client_register: -1`) |
-| Sensors (Accel / Gyro / Prox / Light) | **No** | Depends on SLPI (`subsys7`, currently masked in `init_android.sh`) |
+| Sensors (Accel / Gyro / Prox / Light) | **Yes** | SLPI (`subsys7`) + `sscrpcd sensorspd`: all 28 h/w sensors (`lsm6dso`, `ak0991x`, `stk3x3x`, `bmp390`) live |
 | MicroSD Card | **?** | `mmc1` (`8804000.sdhci`) controller probes cleanly; not yet tested with a physical card |
 | Hardware Keystore / Widevine DRM | **No** | QSEE masked; PureSoft KeyMint RAM patch used for OS boot |
 

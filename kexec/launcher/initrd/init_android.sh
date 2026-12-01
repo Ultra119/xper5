@@ -89,10 +89,13 @@ lock_ufs_ro
 $BB mkdir -p /mnt_fw /lib
 if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_fw 2>/dev/kmsg; then
     $BB ln -sfn /mnt_fw/image /lib/firmware
+    SLPI_SUBSYS=""
     for s in /sys/bus/msm_subsys/devices/subsys*; do
-        if [ "$($BB cat "$s/name" 2>/dev/null)" = "adsp" ]; then
+        sname="$($BB cat "$s/name" 2>/dev/null)"
+        if [ "$sname" = "adsp" ] || [ "$sname" = "slpi" ]; then
             $BB echo related > "$s/restart_level" 2>/dev/null || true
-            log "Set $s (adsp) restart_level=$($BB cat "$s/restart_level" 2>/dev/null)"
+            log "Set $s ($sname) restart_level=$($BB cat "$s/restart_level" 2>/dev/null)"
+            [ "$sname" = "slpi" ] && SLPI_SUBSYS="$s"
         fi
     done
     log "Early ADSP warm-kexec boot starting..."
@@ -117,6 +120,16 @@ if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_
         $BB usleep 500000 2>/dev/null || $BB sleep 1
     else
         log "WARN: /sys/class/power_supply/battery not ready after early ADSP boot"
+    fi
+    if [ -w /sys/kernel/boot_slpi/boot ] && [ -n "$SLPI_SUBSYS" ]; then
+        log "Early SLPI warm-kexec boot starting..."
+        $BB echo 1 > /sys/kernel/boot_slpi/boot 2>/dev/kmsg || true
+        w=0
+        while [ "$w" -lt 15 ] && [ "$($BB cat "$SLPI_SUBSYS/state" 2>/dev/null)" != "ONLINE" ]; do
+            w=$((w + 1))
+            $BB usleep 200000 2>/dev/null || $BB sleep 1
+        done
+        log "SLPI state=$($BB cat "$SLPI_SUBSYS/state" 2>/dev/null)"
     fi
     $BB rm -f /lib/firmware
     $BB umount /mnt_fw 2>/dev/null || true
@@ -378,7 +391,6 @@ for rc in \
     /newroot/vendor/etc/init/vendor.qti.adsprpc-guestos-service.rc \
     /newroot/vendor/etc/init/vendor.qti.audio-adsprpc-service.rc \
     /newroot/vendor/etc/init/vendor.qti.cdsprpc-service.rc \
-    /newroot/vendor/etc/init/vendor.sensors.sscrpcd.rc \
     /newroot/vendor/etc/init/keymasterd.rc \
     /newroot/vendor/etc/init/android.hardware.keymaster@4.1-service-qti.rc \
     /newroot/vendor/etc/init/android.hardware.gatekeeper@1.0-service-qti.rc \
@@ -523,9 +535,9 @@ $BB mount --move /sys  /newroot/sys
     ticks=0
     while true; do
         ticks=$((ticks + 1))
-        # Ensure DRM/GPU/ION, touchscreen/key input, ALSA (/dev/snd/*), and FastRPC nodes stay accessible across devtmpfs/ueventd coldboot
+        # Ensure DRM/GPU/ION, touchscreen/key input, ALSA (/dev/snd/*), Sensors, Video/Media, BT/NFC, and FastRPC nodes stay accessible across devtmpfs/ueventd coldboot
         "$BB" chmod 0666 /dev/dri/card0 /dev/dri/renderD128 /dev/kgsl-3d0 /dev/ion 2>/dev/null || true
-        "$BB" chmod 0660 /dev/input/event* /dev/snd/* 2>/dev/null || true
+        "$BB" chmod 0660 /dev/input/event* /dev/snd/* /dev/sensors /dev/qvr_external_sensor_ioctl /dev/video* /dev/media* /dev/btfmslim /dev/pn553 2>/dev/null || true
         "$BB" chmod 0664 /dev/adsprpc-smd* 2>/dev/null || true
         if [ -d /sys/class/net/usb0 ]; then
             if ! "$BB" ip -4 addr show dev usb0 2>/dev/null | "$BB" grep -q 192.168.7.2; then
