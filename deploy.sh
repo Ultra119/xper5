@@ -102,9 +102,11 @@ else
 fi
 
 to_adb_path() {
-    case "$ADB_BIN" in
-        *.exe) wslpath -m "$1" 2>/dev/null || echo "$1" ;;
-        *)     echo "$1" ;;
+    local real_adb
+    real_adb="$(readlink -f "$(command -v "$ADB_BIN" 2>/dev/null || echo "$ADB_BIN")" 2>/dev/null || echo "$ADB_BIN")"
+    case "$ADB_BIN:$real_adb" in
+        *.exe:*|*:*.exe|*/mnt/*) wslpath -m "$1" 2>/dev/null || echo "$1" ;;
+        *)                       echo "$1" ;;
     esac
 }
 
