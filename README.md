@@ -141,13 +141,13 @@ Status legend: **Yes** = verified working, **No** = not working / masked in curr
 | Notification LED | **Yes** | Works |
 | USB MTP (File Transfer) & USB ADB | **Yes** | Native `ffs.mtp` + `ffs.adb` (`VID_0FCE&PID_520D`) in `--ufs` mode |
 | Camera | **No** | Camera HAL & CDSP masked in current baseline |
-| Modem / SIM / Cellular | **No** | Masked; `smp2p` warm-kexec `stop_ack` + EFS WIP |
+| Modem / SIM / Cellular (4G LTE+) | **Yes** | `subsys8: modem` `ONLINE` (`lahaina.gen-3501-27`), SIM `LOADED`, 4G LTE+ CA & mobile data (`rmnet_data1`, QMI DSD enabled) |
 | Audio / Sound (Speaker / Mic / 3.5 mm) | **Yes** | Q6 `apr_audio_svc` + `lahaina-mtp-snd-card` (CS35L41 + WCD938x Jack) + `audioserver` live |
 | Battery Readings / Gauge | **Yes** | ADSP `pmic_glink` (`battery`/`usb`/`wireless`) up in ~0.6 s (`%`, `uV`, `temp`, status) |
 | Fingerprint Scanner | **No** | Not working (depends on QSEE / TEE HAL) |
 | Bluetooth | **Yes** | `STATE_ON` (`BLE_STARTED`, 13 profiles active over `/dev/ttyHS0`, 0 crashes) |
 | NFC | **Yes** | `/dev/pn553` + `nfc_snxxx@1.2` live over I2C (`NCI_Version: 32`, `mState=on`) |
-| GPS / GNSS | **No** | Depends on Modem (`MPSS` / `subsys8`, currently offline: `pm_client_register: -1`) |
+| GPS / GNSS | **Yes** | `android.hardware.gnss@2.1-service-qti` + `xtra-daemon` live (`MPSS.HI.4.3`, `Capabilities: 0x5f7f`) |
 | Sensors (Accel / Gyro / Prox / Light) | **Yes** | SLPI (`subsys7`) + `sscrpcd sensorspd`: all 28 h/w sensors (`lsm6dso`, `ak0991x`, `stk3x3x`, `bmp390`) live |
 | MicroSD Card | **?** | `mmc1` (`8804000.sdhci`) controller probes cleanly; not yet tested with a physical card |
 | Hardware Keystore / Widevine DRM | **No** | QSEE masked; PureSoft KeyMint RAM patch used for OS boot |

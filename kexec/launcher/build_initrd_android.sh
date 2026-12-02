@@ -16,10 +16,11 @@ mkdir -p "$WORK/bin" "$WORK/etc" \
          "$WORK/tmp" "$WORK/mnt" "$WORK/newroot" \
          "$WORK/sbin" "$WORK/usr/bin" "$WORK/usr/sbin"
 
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/nbd_client"    "$DIR/src/nbd_client.c"
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/dm_setup"      "$DIR/src/dm_setup.c"
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$BIN_DIR/f2fs_pin_check" "$DIR/src/f2fs_pin_check.c"
-aarch64-linux-gnu-strip "$WORK/bin/nbd_client" "$WORK/bin/dm_setup" "$BIN_DIR/f2fs_pin_check"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/nbd_client"     "$DIR/src/nbd_client.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/dm_setup"       "$DIR/src/dm_setup.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/qmi_dsd_enable" "$DIR/src/qmi_dsd_enable.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$BIN_DIR/f2fs_pin_check"  "$DIR/src/f2fs_pin_check.c"
+aarch64-linux-gnu-strip "$WORK/bin/nbd_client" "$WORK/bin/dm_setup" "$WORK/bin/qmi_dsd_enable" "$BIN_DIR/f2fs_pin_check"
 
 tr -d '\r' < "$DIR/boot_kexec.sh" > /tmp/boot_kexec_lf.sh && mv /tmp/boot_kexec_lf.sh "$DIR/boot_kexec.sh"
 
@@ -28,7 +29,7 @@ ln -sf busybox "$WORK/bin/sh"
 tr -d '\r' < "$DIR/initrd/fstab.nbd"       > "$WORK/etc/fstab.nbd"
 tr -d '\r' < "$DIR/initrd/fstab.ufs"       > "$WORK/etc/fstab.ufs"
 tr -d '\r' < "$DIR/initrd/init_android.sh" > "$WORK/init"
-chmod 755 "$WORK/init" "$WORK/bin/busybox" "$WORK/bin/nbd_client" "$WORK/bin/dm_setup"
+chmod 755 "$WORK/init" "$WORK/bin/busybox" "$WORK/bin/nbd_client" "$WORK/bin/dm_setup" "$WORK/bin/qmi_dsd_enable"
 
 (cd "$WORK" && find . | cpio -o -H newc 2>/dev/null | gzip -9 > "$OUT")
 ls -lh "$OUT" "$BIN_DIR/f2fs_pin_check"

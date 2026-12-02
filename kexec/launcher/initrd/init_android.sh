@@ -25,6 +25,7 @@ KBB=/dev/.kexec_bin/busybox
 $BB cp /bin/busybox "$KBB" && $BB chmod 755 "$KBB"
 $BB ln -sf busybox /dev/.kexec_bin/sh
 $BB cp /bin/nbd_client /dev/.kexec_bin/nbd_client && $BB chmod 755 /dev/.kexec_bin/nbd_client
+$BB cp /bin/qmi_dsd_enable /dev/.kexec_bin/qmi_dsd_enable && $BB chmod 755 /dev/.kexec_bin/qmi_dsd_enable
 $BB cp /etc/fstab.nbd /dev/.kexec_ovl/fstab.default
 $BB touch /dev/.kexec_ovl/empty.rc
 
@@ -92,7 +93,7 @@ if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_
     SLPI_SUBSYS=""
     for s in /sys/bus/msm_subsys/devices/subsys*; do
         sname="$($BB cat "$s/name" 2>/dev/null)"
-        if [ "$sname" = "adsp" ] || [ "$sname" = "slpi" ]; then
+        if [ "$sname" = "adsp" ] || [ "$sname" = "slpi" ] || [ "$sname" = "modem" ]; then
             $BB echo related > "$s/restart_level" 2>/dev/null || true
             log "Set $s ($sname) restart_level=$($BB cat "$s/restart_level" 2>/dev/null)"
             [ "$sname" = "slpi" ] && SLPI_SUBSYS="$s"
@@ -329,6 +330,30 @@ $BB losetup -r -o 5529141248 /dev/loop1 /dev/sda83 >/dev/kmsg 2>&1 || log "ERROR
 $BB blockdev --setro /dev/loop0 2>/dev/null || true
 $BB blockdev --setro /dev/loop1 2>/dev/null || true
 
+# 4.5. Non-destructive RAM-backed virtual EFS (9.1 MiB) + virtual TA (2 MiB) for Modem rmt_storage & Sony tad!
+# Real UFS TA (sda1), modemst1 (sda33), modemst2 (sda34), fsc (sda32), fsg (sda7) remain kernel-locked BLKROSET=1.
+$BB mkdir -p /dev/.kexec_efs
+if [ -b /dev/sda33 ] && [ -b /dev/sda34 ] && [ -b /dev/sda32 ] && [ -b /dev/sda7 ]; then
+    for n in 2 3 4 5 6; do
+        [ -b "/dev/loop$n" ] || $BB mknod -m 660 "/dev/loop$n" b 7 "$n" 2>/dev/null || true
+    done
+    $BB dd if=/dev/sda33 of=/dev/.kexec_efs/modemst1.img bs=131072 2>/dev/null || log "WARN: dd modemst1 failed"
+    $BB dd if=/dev/sda34 of=/dev/.kexec_efs/modemst2.img bs=131072 2>/dev/null || log "WARN: dd modemst2 failed"
+    $BB dd if=/dev/sda32 of=/dev/.kexec_efs/fsc.img      bs=131072 2>/dev/null || log "WARN: dd fsc failed"
+    $BB dd if=/dev/sda7  of=/dev/.kexec_efs/fsg.img      bs=131072 2>/dev/null || log "WARN: dd fsg failed"
+    $BB losetup /dev/loop2 /dev/.kexec_efs/modemst1.img >/dev/kmsg 2>&1 || log "WARN: losetup loop2 failed"
+    $BB losetup /dev/loop3 /dev/.kexec_efs/modemst2.img >/dev/kmsg 2>&1 || log "WARN: losetup loop3 failed"
+    $BB losetup /dev/loop4 /dev/.kexec_efs/fsc.img      >/dev/kmsg 2>&1 || log "WARN: losetup loop4 failed"
+    $BB losetup /dev/loop5 /dev/.kexec_efs/fsg.img      >/dev/kmsg 2>&1 || log "WARN: losetup loop5 failed"
+    $BB chmod 0666 /dev/loop2 /dev/loop3 /dev/loop4 /dev/loop5 2>/dev/null || true
+    if [ -b /dev/sda1 ]; then
+        $BB dd if=/dev/sda1 of=/dev/.kexec_efs/TA.img bs=131072 2>/dev/null || log "WARN: dd TA failed"
+        $BB losetup /dev/loop6 /dev/.kexec_efs/TA.img >/dev/kmsg 2>&1 || log "WARN: losetup loop6 failed"
+        $BB chmod 0666 /dev/loop6 2>/dev/null || true
+    fi
+    log "RAM-EFS/TA ready: loop2=modemst1 loop3=modemst2 loop4=fsc loop5=fsg loop6=TA (physical UFS strictly RO)"
+fi
+
 # 5. Mount LineageOS 20 system.img (RO) + stock vendor/odm/oem (RO) + isolated metadata/persist
 # Plus ALL standard Android 13 first_stage_init tmpfs mounts (/mnt, /apex, /linkerconfig, /debug_ramdisk, /second_stage_resources)
 $BB mount -t ext4 -o ro "$SYS_DEV" /newroot || { led 255 0 0; log "ERROR: mount $SYS_DEV failed"; while true; do $BB sleep 60; done; }
@@ -356,7 +381,7 @@ if [ -f /newroot/vendor/etc/audio/sku_lahaina_qssi/audio_policy_configuration.xm
                      /newroot/vendor/etc/audio/sku_lahaina/audio_policy_configuration.xml
 fi
 
-# Mask USB gadget teardown services ONLY when usb0/NBD debug gadget is active (NATIVE_USB=0)
+# Mask USB gadget teardown & ipacm services ONLY when usb0/NBD debug gadget is active (NATIVE_USB=0)
 if [ "$NATIVE_USB" -eq 0 ]; then
     for rc in \
         /newroot/system/etc/init/hw/init.usb.configfs.rc \
@@ -364,9 +389,34 @@ if [ "$NATIVE_USB" -eq 0 ]; then
         /newroot/system/etc/init/usbd.rc \
         /newroot/vendor/etc/init/hw/init.qcom.usb.rc \
         /newroot/vendor/etc/init/init.sony.usb.rc \
-        /newroot/vendor/etc/init/android.hardware.usb@1.2-service-qti.rc; do
+        /newroot/vendor/etc/init/android.hardware.usb@1.2-service-qti.rc \
+        /newroot/vendor/etc/init/ipacm.rc \
+        /newroot/vendor/etc/init/vendor.ipacm.rc; do
         [ -f "$rc" ] && $BB mount --bind /dev/.kexec_ovl/empty.rc "$rc"
     done
+fi
+
+# Point Sony TrimArea daemon (tad) directly to volatile RAM /dev/loop6 (never physical /dev/sda1!)
+if [ -f /newroot/odm/etc/init/init.sony-platform.rc ] && [ -f /dev/.kexec_efs/TA.img ]; then
+    $BB sed \
+        -e 's|/dev/block/bootdevice/by-name/TA|/dev/loop6|g' \
+        /newroot/odm/etc/init/init.sony-platform.rc > /dev/.kexec_ovl/init.sony-platform.rc
+    $BB chmod 644 /dev/.kexec_ovl/init.sony-platform.rc
+    $BB mount --bind /dev/.kexec_ovl/init.sony-platform.rc /newroot/odm/etc/init/init.sony-platform.rc
+fi
+
+# Gate vendor.rmt_storage (disabled at boot) until guardian redirects bootdevice/by-name/* -> RAM loops
+if [ -f /newroot/vendor/etc/init/vendor.qti.rmt_storage.rc ]; then
+    cat << 'RMTEOF' > /dev/.kexec_ovl/vendor.qti.rmt_storage.rc
+service vendor.rmt_storage /vendor/bin/rmt_storage
+    class core
+    user root
+    shutdown critical
+    ioprio rt 0
+    disabled
+RMTEOF
+    $BB chmod 644 /dev/.kexec_ovl/vendor.qti.rmt_storage.rc
+    $BB mount --bind /dev/.kexec_ovl/vendor.qti.rmt_storage.rc /newroot/vendor/etc/init/vendor.qti.rmt_storage.rc
 fi
 
 # Mask flash-writing/bootctrl/TA/QSEE-TZ/OTA-verifier services!
@@ -395,18 +445,14 @@ for rc in \
     /newroot/vendor/etc/init/android.hardware.keymaster@4.1-service-qti.rc \
     /newroot/vendor/etc/init/android.hardware.gatekeeper@1.0-service-qti.rc \
     /newroot/vendor/etc/init/wait_for_keymaster.rc \
-    /newroot/vendor/etc/init/vendor.qti.rmt_storage.rc \
     /newroot/vendor/etc/init/vendor.somc.hardware.miscta-somc.rc \
     /newroot/vendor/etc/init/vendor.somc.hardware.miscta@1.0-service.rc \
     /newroot/vendor/etc/init/vendor.somc.hardware.aidlmiscta-somc.rc \
-    /newroot/vendor/etc/init/init.taqmi.rc \
     /newroot/vendor/etc/init/lota.rc \
     /newroot/vendor/etc/init/init.sony.idd.rc \
     /newroot/vendor/etc/init/vendor_flash_recovery.rc \
     /newroot/vendor/etc/init/trigger_ffu.rc \
-    /newroot/vendor/etc/init/nv_updater.rc \
-    /newroot/vendor/etc/init/ipacm.rc \
-    /newroot/vendor/etc/init/vendor.ipacm.rc; do
+    /newroot/vendor/etc/init/nv_updater.rc; do
     [ -f "$rc" ] && $BB mount --bind /dev/.kexec_ovl/empty.rc "$rc"
 done
 
@@ -432,7 +478,7 @@ if [ -f /newroot/vendor/etc/vintf/manifest_lahaina.xml ]; then
             buf = buf $0 "\n"
             if (/<\/hal>/) {
                 in_hal=0
-                if (buf !~ /android\.hardware\.(gatekeeper|keymaster|identity|camera\.provider)/) {
+                if (buf !~ /android\.hardware\.(gatekeeper|keymaster|identity|camera\.provider)|vendor\.somc\.hardware\.(security\.secd|ifaa|miscta)|vendor\.qti\.hardware\.(qseecom|soter|qteeconnector|secureprocessor|trustedui|tui_comm|eid)/) {
                     printf "%s", buf
                 }
                 buf=""
@@ -483,9 +529,6 @@ for vrc in \
             -e 's|^\([[:space:]]*exec_start wait_for_keymaster\)|#kexec \1|' \
             -e 's|^\([[:space:]]*wait /dev/block/bootdevice/by-name/spunvm\)|#kexec \1|' \
             -e 's|^\([[:space:]]*mount vfat /dev/block/bootdevice/by-name/spunvm\)|#kexec \1|' \
-            -e 's|^\(service vendor\.per_mgr .*\)|\1\n    disabled|' \
-            -e 's|^\(service vendor\.per_proxy .*\)|\1\n    disabled|' \
-            -e 's|^\([[:space:]]*start vendor\.per_proxy\)|#kexec \1|' \
             "$vrc" > "/dev/.kexec_ovl/$bname"
         $BB mount --bind "/dev/.kexec_ovl/$bname" "$vrc"
     fi
@@ -533,12 +576,62 @@ $BB mount --move /sys  /newroot/sys
         ) &
     fi
     ticks=0
+    rmt_started=0
+    dsd_enabled=0
     while true; do
         ticks=$((ticks + 1))
-        # Ensure DRM/GPU/ION, touchscreen/key input, ALSA (/dev/snd/*), Sensors, Video/Media, BT/NFC, and FastRPC nodes stay accessible across devtmpfs/ueventd coldboot
-        "$BB" chmod 0666 /dev/dri/card0 /dev/dri/renderD128 /dev/kgsl-3d0 /dev/ion 2>/dev/null || true
-        "$BB" chmod 0660 /dev/input/event* /dev/snd/* /dev/sensors /dev/qvr_external_sensor_ioctl /dev/video* /dev/media* /dev/btfmslim /dev/pn553 2>/dev/null || true
+        # Ensure DRM/GPU/ION, touchscreen/key input, ALSA (/dev/snd/*), Sensors, Video/Media, BT/NFC, Modem/IPA/UIO, and FastRPC nodes stay accessible across devtmpfs/ueventd coldboot
+        "$BB" chmod 0666 /dev/dri/card0 /dev/dri/renderD128 /dev/kgsl-3d0 /dev/ion /dev/uio0 /dev/loop2 /dev/loop3 /dev/loop4 /dev/loop5 /dev/loop6 2>/dev/null || true
+        "$BB" chmod 0660 /dev/input/event* /dev/snd/* /dev/sensors /dev/qvr_external_sensor_ioctl /dev/video* /dev/media* /dev/btfmslim /dev/pn553 /dev/ipa /dev/ipaNatTable /dev/ipa_odl_ctl /dev/ipa_adpl /dev/wwan_ioctl /dev/smd11 /dev/smdcntl8 2>/dev/null || true
+        "$BB" chown 1000:1000 /dev/subsys_* /dev/uio0 2>/dev/null || true
+        "$BB" chmod 0640 /dev/subsys_* 2>/dev/null || true
+        "$BB" chown 1001:1001 /dev/ipa /dev/ipaNatTable /dev/ipa_odl_ctl /dev/wwan_ioctl /dev/smd11 /dev/smdcntl8 2>/dev/null || true
         "$BB" chmod 0664 /dev/adsprpc-smd* 2>/dev/null || true
+        # Zero-race RAM-EFS redirection: pin bootdevice/by-name/{modemst1,modemst2,fsc,fsg} -> /dev/loop2..5 before starting rmt_storage!
+        if [ -d /dev/block/bootdevice/by-name ]; then
+            for dir in /dev/block/bootdevice/by-name /dev/block/by-name; do
+                [ -d "$dir" ] || continue
+                cur=$($BB readlink "$dir/modemst1" 2>/dev/null || true)
+                [ "$cur" = "/dev/loop2" ] || "$BB" ln -sfn /dev/loop2 "$dir/modemst1" 2>/dev/null || true
+                cur=$($BB readlink "$dir/modemst2" 2>/dev/null || true)
+                [ "$cur" = "/dev/loop3" ] || "$BB" ln -sfn /dev/loop3 "$dir/modemst2" 2>/dev/null || true
+                cur=$($BB readlink "$dir/fsc" 2>/dev/null || true)
+                [ "$cur" = "/dev/loop4" ] || "$BB" ln -sfn /dev/loop4 "$dir/fsc" 2>/dev/null || true
+                cur=$($BB readlink "$dir/fsg" 2>/dev/null || true)
+                [ "$cur" = "/dev/loop5" ] || "$BB" ln -sfn /dev/loop5 "$dir/fsg" 2>/dev/null || true
+                cur=$($BB readlink "$dir/TA" 2>/dev/null || true)
+                [ "$cur" = "/dev/loop6" ] || "$BB" ln -sfn /dev/loop6 "$dir/TA" 2>/dev/null || true
+            done
+            if [ "$rmt_started" -eq 0 ] && [ -c /dev/uio0 ]; then
+                l1=$($BB readlink /dev/block/bootdevice/by-name/modemst1 2>/dev/null || true)
+                l2=$($BB readlink /dev/block/bootdevice/by-name/modemst2 2>/dev/null || true)
+                l3=$($BB readlink /dev/block/bootdevice/by-name/fsc 2>/dev/null || true)
+                l4=$($BB readlink /dev/block/bootdevice/by-name/fsg 2>/dev/null || true)
+                ro1=$($BB blockdev --getro /dev/sda33 2>/dev/null || true)
+                ro2=$($BB blockdev --getro /dev/sda34 2>/dev/null || true)
+                ro3=$($BB blockdev --getro /dev/sda32 2>/dev/null || true)
+                ro4=$($BB blockdev --getro /dev/sda7 2>/dev/null || true)
+                if [ "$l1" = "/dev/loop2" ] && [ "$l2" = "/dev/loop3" ] && [ "$l3" = "/dev/loop4" ] && [ "$l4" = "/dev/loop5" ] && \
+                   [ "$ro1" = "1" ] && [ "$ro2" = "1" ] && [ "$ro3" = "1" ] && [ "$ro4" = "1" ]; then
+                    rsvc=$(/system/bin/getprop init.svc.vendor.rmt_storage 2>/dev/null || true)
+                    if [ "$rsvc" = "running" ]; then
+                        rmt_started=1
+                    else
+                        /system/bin/setprop ctl.start vendor.rmt_storage 2>/dev/null || true
+                    fi
+                fi
+            fi
+        fi
+        # Notify Modem QMI DSD data_service_switch=1 once QCRIL + SIM are loaded (fixes GSI DATA_SETTINGS_DISABLED 0x80f)
+        if [ "$dsd_enabled" -eq 0 ] && [ "$rmt_started" -eq 1 ]; then
+            qlock=$(/system/bin/getprop vendor.radio.qcril_pre_init_lock_held 2>/dev/null || true)
+            simst=$(/system/bin/getprop gsm.sim.state 2>/dev/null || true)
+            if [ "$qlock" = "0" ] && [ "$simst" = "LOADED" ] && [ -x /dev/.kexec_bin/qmi_dsd_enable ]; then
+                if /dev/.kexec_bin/qmi_dsd_enable 2>/dev/null; then
+                    dsd_enabled=1
+                fi
+            fi
+        fi
         if [ -d /sys/class/net/usb0 ]; then
             if ! "$BB" ip -4 addr show dev usb0 2>/dev/null | "$BB" grep -q 192.168.7.2; then
                 "$BB" ip addr add 192.168.7.2/24 dev usb0 2>/dev/null || true
