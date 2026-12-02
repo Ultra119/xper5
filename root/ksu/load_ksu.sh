@@ -18,9 +18,14 @@ echo "=== Loading KernelSU LKM for Sony Xperia 5 III (SOG05) ==="
 KSU_KO="${WORKSPACE_DIR}/prebuilt/root/kernelsu.ko"
 if [ ! -f "$KSU_KO" ]; then
     SLUG="${GITHUB_REPO:-$(git -C "$WORKSPACE_DIR" remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#' || echo Ultra119/xper5)}"
+    if [ "${RELEASE_TAG:-latest}" = "latest" ]; then
+        KSU_URL="https://github.com/${SLUG}/releases/latest/download/kernelsu.ko"
+    else
+        KSU_URL="https://github.com/${SLUG}/releases/download/${RELEASE_TAG}/kernelsu.ko"
+    fi
     echo "[*] Downloading kernelsu.ko from ${SLUG} (${RELEASE_TAG:-latest} release)..."
     mkdir -p "$(dirname "$KSU_KO")"
-    curl -fL --retry 3 -o "$KSU_KO" "https://github.com/${SLUG}/releases/download/${RELEASE_TAG:-latest}/kernelsu.ko" || {
+    curl -fL --retry 3 -o "$KSU_KO" "$KSU_URL" || {
         echo "[-] Error: $KSU_KO not found locally and release download failed!"
         exit 1
     }

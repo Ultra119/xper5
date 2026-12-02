@@ -1,4 +1,4 @@
-name: Build & Publish Rolling Release
+name: Build & Publish Release
 
 on:
   push:
@@ -52,8 +52,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Check which assets already exist in the rolling 'latest' release
-          EXISTING="$(gh release view latest --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          # Check which assets already exist in the current Latest release
+          EXISTING="$(gh release view --json assets --jq '.assets[].name' 2>/dev/null || true)"
           has_asset() { echo "$EXISTING" | grep -qx "$1"; }
 
           CHANGED=""
@@ -440,8 +440,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prebuilt/root
-          [ -f prebuilt/root/kernelsu.ko ] || gh release download latest -p kernelsu.ko -D prebuilt/root
-          [ -f prebuilt/root/exploit_static ] || gh release download latest -p exploit_static -D prebuilt/root
+          for f in kernelsu.ko exploit_static; do
+            [ -f "prebuilt/root/$f" ] && continue
+            for attempt in 1 2 3 4 5; do
+              gh release download -p "$f" -D prebuilt/root --clobber && break
+              [ "$attempt" -eq 5 ] && exit 1
+              sleep 5
+            done
+          done
 
       - name: Install Android SDK & Gradle 8.9
         run: |
@@ -503,7 +509,7 @@ jobs:
           path: release_assets
           merge-multiple: true
 
-      - name: Assemble xper5-prebuilts-all-in-one.zip & publish to rolling 'latest' release
+      - name: Assemble xper5-prebuilts-all-in-one.zip & publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -521,16 +527,18 @@ jobs:
             done
           }
 
-          # Start from existing release assets (if release already exists), skipping old zip archives
+          # Carry forward unchanged assets from the current Latest release (if any), skipping old zips
           # and skipping any asset already freshly built in release_assets/
-          if gh release view latest >/dev/null 2>&1; then
-            for asset in $(gh release view latest --json assets --jq '.assets[].name' | grep -vE '^xper5-prebuilts(-all-in-one)?\.zip$' || true); do
+          PREV_TAG="$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ]; then
+            echo "Carrying forward unchanged assets from previous release: $PREV_TAG"
+            for asset in $(gh release view "$PREV_TAG" --json assets --jq '.assets[].name' | grep -vE '^xper5-prebuilts(-all-in-one)?\.zip$' || true); do
               [ -f "release_assets/$asset" ] && continue
-              retry 5 5 gh release download latest -p "$asset" -D zip_raw --clobber
+              retry 5 5 gh release download "$PREV_TAG" -p "$asset" -D zip_raw --clobber
             done
           fi
 
-          # Overlay any freshly built artifacts from this run
+          # Overlay any freshly built artifacts from this run so zip_raw/ holds the complete asset set
           if [ -n "$(ls -A release_assets 2>/dev/null)" ]; then
             cp -f release_assets/* zip_raw/
           fi
@@ -543,18 +551,27 @@ jobs:
             [ -f "zip_raw/$f" ] && cp -f "zip_raw/$f" "zip_tree/prebuilt/root/$f"
           done
 
-          (cd zip_tree && zip -r -9 "$GITHUB_WORKSPACE/release_assets/xper5-prebuilts-all-in-one.zip" prebuilt)
-          ls -lh release_assets/
+          (cd zip_tree && zip -r -9 "$GITHUB_WORKSPACE/zip_raw/xper5-prebuilts-all-in-one.zip" prebuilt)
+          ls -lh zip_raw/
 
-          NOTES="Automated rolling build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Download \`xper5-prebuilts-all-in-one.zip\` and unzip in the repo root (or let \`bash deploy.sh\` download individual assets automatically)."
-          if ! gh release view latest >/dev/null 2>&1; then
-            retry 5 5 gh release create latest \
-              --title "xper5 Latest Prebuilts" \
+          # Immutable tag per commit (never force-pushed): build-YYYYMMDD-<short-sha>
+          COMMIT_DATE="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d HEAD)"
+          TAG="build-${COMMIT_DATE}-${GITHUB_SHA::7}"
+          NOTES="Automated build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Download \`xper5-prebuilts-all-in-one.zip\` and unzip in the repo root (or let \`bash deploy.sh\` download individual assets automatically)."
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+              git tag "$TAG" "$GITHUB_SHA"
+              retry 5 5 git push origin "refs/tags/$TAG"
+            fi
+            retry 5 5 gh release create "$TAG" \
+              --title "xper5 Prebuilts (${TAG})" \
               --notes "$NOTES" \
-              --target "$GITHUB_SHA" \
-              release_assets/*
-          else
-            retry 5 5 gh release edit latest --target "$GITHUB_SHA" --notes "$NOTES"
-            retry 5 5 gh release upload latest release_assets/* --clobber
-            gh release delete-asset latest xper5-prebuilts.zip -y 2>/dev/null || true
+              --target "$GITHUB_REF_NAME" \
+              --draft
           fi
+
+          for f in zip_raw/*; do
+            retry 5 5 gh release upload "$TAG" "$f" --clobber
+          done
+          retry 5 5 gh release edit "$TAG" --draft=false --latest --notes "$NOTES"

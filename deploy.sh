@@ -60,7 +60,11 @@ download_release_asset() {
     local dest="$2"
     local slug url
     slug="$(detect_github_repo)"
-    url="https://github.com/${slug}/releases/download/${RELEASE_TAG}/${asset}"
+    if [ "${RELEASE_TAG}" = "latest" ]; then
+        url="https://github.com/${slug}/releases/latest/download/${asset}"
+    else
+        url="https://github.com/${slug}/releases/download/${RELEASE_TAG}/${asset}"
+    fi
     echo "[*] Downloading ${asset} from ${slug} (${RELEASE_TAG} release)..."
     mkdir -p "$(dirname "$dest")"
     if ! curl -fL --retry 3 -o "$dest.tmp" "$url"; then
