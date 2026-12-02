@@ -510,10 +510,23 @@ jobs:
           set -euo pipefail
           mkdir -p release_assets zip_raw zip_tree/prebuilt/kexec zip_tree/prebuilt/root
 
+          retry() {
+            local max="$1" delay="$2"; shift 2
+            local n=1
+            until "$@"; do
+              if [ "$n" -ge "$max" ]; then return 1; fi
+              echo "Command failed (attempt $n/$max), retrying in ${delay}s: $*"
+              sleep "$delay"
+              n=$((n + 1))
+            done
+          }
+
           # Start from existing release assets (if release already exists), skipping old zip archives
+          # and skipping any asset already freshly built in release_assets/
           if gh release view latest >/dev/null 2>&1; then
             for asset in $(gh release view latest --json assets --jq '.assets[].name' | grep -vE '^xper5-prebuilts(-all-in-one)?\.zip$' || true); do
-              gh release download latest -p "$asset" -D zip_raw --clobber
+              [ -f "release_assets/$asset" ] && continue
+              retry 5 5 gh release download latest -p "$asset" -D zip_raw --clobber
             done
           fi
 
@@ -535,13 +548,13 @@ jobs:
 
           NOTES="Automated rolling build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Download \`xper5-prebuilts-all-in-one.zip\` and unzip in the repo root (or let \`bash deploy.sh\` download individual assets automatically)."
           if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest \
+            retry 5 5 gh release create latest \
               --title "xper5 Latest Prebuilts" \
               --notes "$NOTES" \
               --target "$GITHUB_SHA" \
               release_assets/*
           else
-            gh release edit latest --target "$GITHUB_SHA" --notes "$NOTES"
-            gh release upload latest release_assets/* --clobber
+            retry 5 5 gh release edit latest --target "$GITHUB_SHA" --notes "$NOTES"
+            retry 5 5 gh release upload latest release_assets/* --clobber
             gh release delete-asset latest xper5-prebuilts.zip -y 2>/dev/null || true
           fi
