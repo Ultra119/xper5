@@ -494,6 +494,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download built artifacts from this run (if any)
         if: >-
@@ -557,7 +559,27 @@ jobs:
           # Immutable tag per commit (never force-pushed): build-YYYYMMDD-<short-sha>
           COMMIT_DATE="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d HEAD)"
           TAG="build-${COMMIT_DATE}-${GITHUB_SHA::7}"
-          NOTES="Automated build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Download \`xper5-prebuilts-all-in-one.zip\` and unzip in the repo root (or let \`bash deploy.sh\` download individual assets automatically)."
+
+          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
+          {
+            echo "Automated build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Download \`xper5-prebuilts-all-in-one.zip\` and unzip in the repo root (or let \`bash deploy.sh\` download individual assets automatically)."
+            echo ""
+            echo "### Changelog"
+            if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG" ] && git rev-parse -q --verify "refs/tags/$PREV_TAG" >/dev/null 2>&1; then
+              LOG="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`)' || true)"
+              if [ -n "$LOG" ]; then
+                echo "$LOG"
+              else
+                git log -1 --pretty=format:'- %s (`%h`)'
+                echo ""
+              fi
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            else
+              git log -n 10 --no-merges --pretty=format:'- %s (`%h`)'
+              echo ""
+            fi
+          } > "$NOTES_FILE"
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
@@ -566,7 +588,7 @@ jobs:
             fi
             retry 5 5 gh release create "$TAG" \
               --title "xper5 Prebuilts (${TAG})" \
-              --notes "$NOTES" \
+              --notes-file "$NOTES_FILE" \
               --target "$GITHUB_REF_NAME" \
               --draft
           fi
@@ -574,4 +596,4 @@ jobs:
           for f in zip_raw/*; do
             retry 5 5 gh release upload "$TAG" "$f" --clobber
           done
-          retry 5 5 gh release edit "$TAG" --draft=false --latest --notes "$NOTES"
+          retry 5 5 gh release edit "$TAG" --draft=false --latest --notes-file "$NOTES_FILE"
