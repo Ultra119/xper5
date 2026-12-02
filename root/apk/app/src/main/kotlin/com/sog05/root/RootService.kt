@@ -17,7 +17,7 @@ import java.util.zip.ZipFile
  *   3. kspatch -> rebase the 34 ABS symbols in kernelsu.ko
  *   4. Clean legacy Magisk artifacts and setup /data/adb/ksu
  *   5. insmod -> load KernelSU into live kernel
- *   6. Crown manager (ReSukiSU uid 10419) -> write ksu_debug_manager_appid
+ *   6. Crown manager (BakaSU / compatible manager) -> write ksu_debug_manager_appid
  */
 @Keep
 class RootService : IRootService.Stub {
@@ -222,7 +222,7 @@ class RootService : IRootService.Stub {
             log(cb, "<s> KernelSU modules daemon initialized")
         }
 
-        log(cb, "<s> SUCCESS! Open ReSukiSU to manage superuser permissions.")
+        log(cb, "<s> SUCCESS! Open BakaSU to manage superuser permissions.")
         return 0
     }
 
@@ -339,16 +339,24 @@ class RootService : IRootService.Stub {
 
     private fun getUidFromShell(pkg: String): Int? {
         return runCatching {
-            val p = Runtime.getRuntime().exec(arrayOf("sh", "-c", "grep -m1 ^$pkg /data/system/packages.list 2>/dev/null || pm list packages -U 2>/dev/null | grep $pkg"))
-            val text = p.inputStream.bufferedReader().readText()
+            val p = Runtime.getRuntime().exec(
+                arrayOf(
+                    "sh",
+                    "-c",
+                    "pm list packages -U 2>/dev/null | grep -m1 '^package:$pkg ' || grep -m1 '^$pkg ' /data/system/packages.list 2>/dev/null",
+                ),
+            )
+            val text = p.inputStream.bufferedReader().readText().trim()
             p.waitFor()
-            Regex("[0-9]+").findAll(text).map { it.value.toInt() }.lastOrNull()
+            Regex("uid:([0-9]+)").find(text)?.groupValues?.get(1)?.toInt()
+                ?: text.split(Regex("\\s+")).getOrNull(1)?.toIntOrNull()
         }.getOrNull()
     }
 
     private fun crownManager(su: File, cb: IRootCallback) {
         val candidates = listOf(
-            "com.resukisu.resukisu",
+            "com.resukisu.resukisu", // BakaSU default applicationId
+            "org.bakasu.bakasu",
             "com.originsu.manager",
             "me.weishu.kernelsu",
             "com.sukisu.ultra",
@@ -362,10 +370,6 @@ class RootService : IRootService.Stub {
             }
             if (uidv == null) {
                 uidv = getUidFromShell(pkg)
-            }
-            // Fallback for default ReSukiSU UID if installed
-            if (uidv == null && pkg == "com.resukisu.resukisu") {
-                uidv = 10419
             }
             if (uidv == null) continue
 

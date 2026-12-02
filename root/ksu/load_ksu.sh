@@ -94,10 +94,14 @@ MODULE_STATUS=$(adb shell "/data/local/tmp/su -c 'cat /proc/modules'" 2>/dev/nul
 
 if [ -n "$MODULE_STATUS" ]; then
     echo "[+] Found loaded module: $MODULE_STATUS"
-    echo "[*] Auto-crowning manager app (ReSukiSU / OriginSU / KernelSU)..."
-    for pkg in com.resukisu.resukisu com.originsu.manager me.weishu.kernelsu; do
-        M_LINE=$(adb shell "grep -m1 ^$pkg /data/system/packages.list 2>/dev/null || pm list packages -U | grep $pkg 2>/dev/null" 2>/dev/null || true)
-        M_UID=$(echo "$M_LINE" | grep -oE "[0-9]+" | tail -1 || true)
+    echo "[*] Auto-crowning manager app (BakaSU / OriginSU / KernelSU)..."
+    # BakaSU retains com.resukisu.resukisu as its default applicationId for backward compatibility.
+    for pkg in com.resukisu.resukisu org.bakasu.bakasu com.originsu.manager me.weishu.kernelsu com.sukisu.ultra; do
+        M_LINE=$(adb shell "pm list packages -U 2>/dev/null | grep -m1 '^package:${pkg} ' || grep -m1 '^${pkg} ' /data/system/packages.list 2>/dev/null" 2>/dev/null || true)
+        M_UID=$(echo "$M_LINE" | sed -nE 's/.*uid:([0-9]+).*/\1/p' | head -n1 || true)
+        if [ -z "$M_UID" ]; then
+            M_UID=$(echo "$M_LINE" | awk '{print $2}' | grep -E '^[0-9]+$' | head -n1 || true)
+        fi
         if [ -n "$M_UID" ]; then
             echo "[+] Detected $pkg (UID $M_UID), crowning as manager in kernel..."
             adb shell "/data/local/tmp/su -c 'echo $M_UID > /sys/module/kernelsu/parameters/ksu_debug_manager_appid'"
@@ -125,7 +129,7 @@ if [ -n "$MODULE_STATUS" ]; then
 
     echo "=========================================================="
     echo "[+] SUCCESS! KernelSU is loaded into the kernel."
-    echo "[+] You can now open ReSukiSU on your phone to manage root permissions."
+    echo "[+] You can now open BakaSU on your phone to manage root permissions."
 else
     echo "[-] insmod failed! Module is not present in /proc/modules."
     echo "[*] Checking dmesg for kernel diagnostic logs:"

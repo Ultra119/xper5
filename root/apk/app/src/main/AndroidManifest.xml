@@ -3,7 +3,9 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- BakaSU retains com.resukisu.resukisu as its default applicationId -->
         <package android:name="com.resukisu.resukisu" />
+        <package android:name="org.bakasu.bakasu" />
         <package android:name="com.originsu.manager" />
         <package android:name="me.weishu.kernelsu" />
         <package android:name="com.sukisu.ultra" />

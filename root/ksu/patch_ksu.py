@@ -89,7 +89,7 @@ def patch_ksu(ksu_dir="ksu"):
         with open(init_path, "w") as f:
             f.write(init_code)
 
-    # 4. Patch manager/apk_sign.c: allow ReSukiSU and OriginSU manager packages
+    # 4. Patch manager/apk_sign.c: allow BakaSU (default pkg com.resukisu.resukisu), OriginSU and KernelSU managers
     apk_sign_path = os.path.join(ksu_dir, "kernel/manager/apk_sign.c")
     if os.path.exists(apk_sign_path):
         with open(apk_sign_path, "r") as f:
@@ -104,8 +104,10 @@ def patch_ksu(ksu_dir="ksu"):
 \tchar pkg[KSU_MAX_PACKAGE_NAME];
 \tif (get_pkg_from_apk_dir_path(pkg, path) == 0) {
 \t\tif (!strcmp(pkg, "com.resukisu.resukisu") ||
+\t\t    !strcmp(pkg, "org.bakasu.bakasu") ||
 \t\t    !strcmp(pkg, "com.originsu.manager") ||
-\t\t    !strcmp(pkg, "me.weishu.kernelsu")) {
+\t\t    !strcmp(pkg, "me.weishu.kernelsu") ||
+\t\t    !strcmp(pkg, "com.sukisu.ultra")) {
 \t\t\tpr_info("Recognized manager apk: %s\\n", pkg);
 \t\t\treturn true;
 \t\t}
@@ -114,49 +116,40 @@ def patch_ksu(ksu_dir="ksu"):
 }"""
         if old_ima in sign_code:
             sign_code = sign_code.replace(old_ima, new_ima, 1)
-            print("[+] Patched is_manager_apk to recognize ReSukiSU and OriginSU")
+            print("[+] Patched is_manager_apk to recognize BakaSU, OriginSU and KernelSU")
         else:
             print("[-] Warning: is_manager_apk signature not matched")
 
         with open(apk_sign_path, "w") as f:
             f.write(sign_code)
 
-    # 5. Patch manager/throne_tracker.c: default manager appid to 10419 (ReSukiSU)
+    # 5. Patch manager/throne_tracker.c: recognize BakaSU (default pkg com.resukisu.resukisu) and compatible managers
     tracker_path = os.path.join(ksu_dir, "kernel/manager/throne_tracker.c")
     if os.path.exists(tracker_path):
         with open(tracker_path, "r") as f:
             tt_code = f.read()
 
-        old_app_id = "uid_t ksu_manager_appid = KSU_INVALID_APPID;"
-        new_app_id = "uid_t ksu_manager_appid = 10419; // Default to ReSukiSU on SOG05"
-        if old_app_id in tt_code:
-            tt_code = tt_code.replace(old_app_id, new_app_id, 1)
-            print("[+] Patched default ksu_manager_appid to 10419 in throne_tracker.c")
-        else:
-            print("[-] Warning: ksu_manager_appid signature not matched in throne_tracker.c")
-
-        # Never invalidate ReSukiSU (uid 10419) when packages.list is touched
-        old_inval = "if (ksu_is_manager_appid_valid()) {"
-        new_inval = "if (ksu_is_manager_appid_valid() && ksu_get_manager_appid() != 10419) {"
-        if old_inval in tt_code:
-            tt_code = tt_code.replace(old_inval, new_inval, 1)
-            print("[+] Protected UID 10419 from invalidation in throne_tracker.c")
-
-        # Recognize ReSukiSU in packages.list scanning
+        # Recognize BakaSU and compatible managers in packages.list scanning
         old_scan = "list_for_each_entry (np, &uid_list, list) {"
         new_scan = """list_for_each_entry (np, &uid_list, list) {
-		if (np->uid == 10419 || strcmp(np->package, "com.resukisu.resukisu") == 0) {
-			manager_package_uid = np->uid;
-			break;
-		}"""
+\t\tif (strcmp(np->package, "com.resukisu.resukisu") == 0 ||
+\t\t    strcmp(np->package, "org.bakasu.bakasu") == 0 ||
+\t\t    strcmp(np->package, "com.originsu.manager") == 0 ||
+\t\t    strcmp(np->package, "me.weishu.kernelsu") == 0 ||
+\t\t    strcmp(np->package, "com.sukisu.ultra") == 0) {
+\t\t\tmanager_package_uid = np->uid;
+\t\t\tbreak;
+\t\t}"""
         if old_scan in tt_code:
             tt_code = tt_code.replace(old_scan, new_scan, 1)
-            print("[+] Added ReSukiSU detection to packages.list scanner in throne_tracker.c")
+            print("[+] Added BakaSU detection to packages.list scanner in throne_tracker.c")
+        else:
+            print("[-] Warning: packages.list scanner signature not matched in throne_tracker.c")
 
         with open(tracker_path, "w") as f:
             f.write(tt_code)
 
-    # 6. Patch policy/allowlist.c: accept and auto-migrate app_profile version 2 & 3 from ReSukiSU
+    # 6. Patch policy/allowlist.c: accept and auto-migrate app_profile version 2 & 3 from BakaSU
     allowlist_path = os.path.join(ksu_dir, "kernel/policy/allowlist.c")
     if os.path.exists(allowlist_path):
         with open(allowlist_path, "r") as f:
