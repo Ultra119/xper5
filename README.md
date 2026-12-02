@@ -37,7 +37,7 @@ The goal is to make it possible to boot **different kernels and operating system
 You need root (`su`) on Stock Android before loading `kexec_mod*.ko`.
 
 **Option A — On-device APK:**
-1. Install [Shizuku](https://shizuku.rikka.app/), [ReSukiSU](https://github.com/resukisu/resukisu/releases), and `app-arm64-v8a-release.apk` from [GitHub Releases](../../releases/latest).
+1. Install [Shizuku](https://shizuku.rikka.app/), [BakaSU Manager](https://nightly.link/Baka-SU/BakaSU/workflows/build-manager/main/Manager-release.zip), and `app-arm64-v8a-release.apk` from [GitHub Releases](../../releases/latest).
 2. Start Shizuku via Wireless Debugging.
 3. Open the root app, grant Shizuku permission, and tap **One-click root**.
 
@@ -46,6 +46,8 @@ You need root (`su`) on Stock Android before loading `kexec_mod*.ko`.
 bash root.sh
 ```
 *(Automatically downloads `kernelsu.ko` and `exploit_static` from GitHub Releases into `prebuilt/root/` if not already built locally.)*
+
+> **Note:** Both `root.sh` and the One-click root app may require **2–3 attempts** to succeed. Keep the device **at rest** (idle and settled after boot), otherwise it can reboot during the process.
 
 ---
 
