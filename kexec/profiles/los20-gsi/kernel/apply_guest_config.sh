@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Apply required Kconfig options on top of sagami_defconfig for 5.4 warm-kexec guest kernel
-# Usage: bash kexec/kernel/apply_guest_config.sh <kernel_source_dir> <out_dir>
+# Apply required Kconfig options on top of sagami_defconfig for 5.4.229 warm-kexec GSI guest kernel
+# Usage: bash kexec/profiles/los20-gsi/kernel/apply_guest_config.sh <kernel_source_dir> <out_dir>
 set -euo pipefail
 KSRC="${1:?Usage: $0 <kernel_source_dir> <out_dir>}"
 KOUT="${2:?Usage: $0 <kernel_source_dir> <out_dir>}"

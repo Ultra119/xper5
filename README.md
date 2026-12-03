@@ -2,7 +2,7 @@
 
 Temporary **KernelSU-Next** LKM root and a general-purpose **in-memory `kexec` boot platform** (`kexec_mod` + `boot_kexec.sh`) for bootloader-locked Sony Xperia 5 III (`SM8350` / Android 13 stock kernel `5.4.210-qgki`).
 
-The goal is to make it possible to boot **different kernels and operating systems** (custom or mainline Linux kernels, minimal BusyBox shells, Linux distros, or Android GSIs such as LineageOS 20.0) directly from RAM or isolated pinned images on internal storage. Stock partitions are never modified; holding **Power + Vol Up** (~10 s) always cold-reboots back to Stock Android.
+The goal is to make it possible to boot **different kernels and operating systems** (custom or mainline Linux kernels, minimal BusyBox shells, Linux distros, Android GSIs, or full multi-partition Custom ROMs such as **LineageOS 24.0 / Android 17** and **LineageOS 20.0 / Android 13**) directly from RAM or isolated pinned images on internal storage. Stock partitions are never modified; holding **Power + Vol Up** (~10 s) always cold-reboots back to Stock Android.
 
 ## Target
 
@@ -25,10 +25,10 @@ The goal is to make it possible to boot **different kernels and operating system
 
 | Script | Purpose |
 | :--- | :--- |
-| `bash root.sh` | Obtain temp root & load KernelSU-Next on Stock Android over USB ADB |
-| `bash build.sh [--with-kernel]` | *(Optional)* Rebuild all kexec LKMs, tools, initrds (and 5.4 guest kernel) from source |
-| `bash deploy.sh [--gsi-dir DIR]` | Push `/data/kexec/` files (and optionally F2FS-pin GSI images to `/data/kexec_gsi/`) |
-| `bash boot.sh --ufs \| --shell \| --android` | Dry-run stage (`--stage-only`) or boot a guest OS/kernel via `kexec -e` |
+| `bash root.sh` | Enable temporary privileged session on Stock Android over USB ADB |
+| `bash build.sh [--profile all\|los24\|los20-gsi] [--with-kernel]` | *(Optional)* Rebuild kexec LKMs, tools, initrds (and 5.4 guest kernels/modules) from source |
+| `bash deploy.sh --rom <rom.zip>` | Extract ROM `payload.bin`, deploy `/data/kexec/`, and F2FS-pin partitions into `/data/kexec_os/` |
+| `bash boot.sh --rom \| --ufs \| --shell \| --android` | Dry-run stage (`--stage-only`) or boot a guest OS/kernel via `kexec -e` |
 
 ---
 
@@ -53,7 +53,7 @@ bash root.sh
 
 ## 2. Booting a Custom Kernel via `kexec` (Minimal Kernel + Shell)
 
-Compiled binaries (`Image.xperia`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`, `initrd_android.img`, `initrd_shell.img`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest) — either let `bash deploy.sh` download them automatically, or grab the single **`xper5-prebuilts-all-in-one.zip`** and unzip it at the repo root.
+Compiled binaries (`Image.rom`, `rom_modules.tar.gz`, `initrd_rom.img`, `Image.xperia`, `initrd_android.img`, `initrd_shell.img`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest) — either let `bash deploy.sh` download them automatically, or grab the single **`xper5-prebuilts-all-in-one.zip`** and unzip it at the repo root.
 
 ```bash
 # 1. Deploy to /data/kexec/ (auto-downloads latest release assets if needed; pass --kernel /path/to/Image for your own kernel):
@@ -75,16 +75,19 @@ When booted with `initrd_shell.img`, the phone enumerates over USB as a **USB Se
 
 If you modify `kexec_mod`, the launcher/initrd tools, or the guest kernel, rebuild into `prebuilt/kexec/` using the root orchestrator or any component's own script (Linux / WSL2 with `gcc-aarch64-linux-gnu` and Clang 11):
 ```bash
-# Rebuild everything:
-bash build.sh                           # LKMs, tools & both initrds
-bash build.sh --with-kernel             # + 5.4.229 guest kernel Image.xperia
+# Rebuild everything (both profiles):
+bash build.sh                                   # LKMs, tools & all initrds (los24, los20-gsi, shell)
+bash build.sh --profile los24 --with-kernel       # + 5.4.302 Custom ROM kernel Image.rom & rom_modules.tar.gz
+bash build.sh --profile los20-gsi --with-kernel # + 5.4.229 LOS 20 GSI kernel Image.xperia
 
 # Or rebuild a single component:
-bash kexec/mod/build.sh                 # kexec_mod_arm64.ko, kexec_mod.ko, redir.so
-bash kexec/launcher/build_dtb_patch.sh  # kexec_dtb_patch
-bash kexec/launcher/build_initrd_android.sh  # f2fs_pin_check, initrd_android.img
-bash kexec/launcher/build_initrd_shell.sh    # initrd_shell.img
-bash kexec/kernel/build.sh              # Image.xperia (5.4.229)
+bash kexec/mod/build.sh                         # kexec_mod_arm64.ko, kexec_mod.ko, redir.so
+bash kexec/launcher/build_dtb_patch.sh          # kexec_dtb_patch
+bash kexec/launcher/build_initrd_shell.sh       # initrd_shell.img
+bash kexec/profiles/los24/build_initrd_android.sh       # f2fs_pin_check, initrd_rom.img
+bash kexec/profiles/los24/kernel/build.sh               # Image.rom + rom_modules.tar.gz (5.4.302)
+bash kexec/profiles/los20-gsi/build_initrd_android.sh # f2fs_pin_check, initrd_android.img
+bash kexec/profiles/los20-gsi/kernel/build.sh         # Image.xperia (5.4.229)
 ```
 
 ### What `boot_kexec.sh` Handles Automatically
@@ -95,26 +98,41 @@ bash kexec/kernel/build.sh              # Image.xperia (5.4.229)
 
 ---
 
-## 3. Booting Android 13 (LineageOS 20.0 GSI)
+## 3. Booting Full Custom ROMs (LineageOS 24.0 / Android 17 — Active Profile)
 
-LineageOS 20.0 (`arm64_bvN`, Android 13) can boot **completely standalone from internal UFS storage** (no PC or USB cable needed after one-time image setup) OR over USB-NBD for PC development. Stock `vendor_a` / `odm_a` / `oem_a` are mounted strictly read-only, and every physical UFS partition except `sda84` (accessed strictly inside verified pinned `dm-linear` extents) is kernel-locked `BLKROSET=1`.
+The active `kexec/profiles/los24/` profile boots full multi-partition `pdx214` Custom ROMs directly from a standard OTA `.zip` (tested on **LineageOS 24.0, Android 17 / SDK 37**, `5.4.302-xperia-kexec` with 100 matching `.ko` modules). All ROM partitions (`system`, `system_ext`, `product`, `vendor`, `odm`, `vendor_dlkm`) and isolated RW images (`userdata`, `metadata`, `persist`) are stored as F2FS-pinned files in unencrypted `/data/kexec_os/` driven by `/data/kexec_os/os.conf`.
 
-### Option A — Untethered Internal UFS Boot (`/data/kexec_gsi/`, Recommended)
+Stock `/data` (`dm-41` on `sda84`) uses hardware `dm-default-key` (`aes-xts-plain64`, `wrappedkey_v0`). `kexec_mod_arm64.ko` reads the live per-boot ephemeral HWKM wrapped key from `/proc/kexec_dm_key` into a RAM-only `tmpfs` initrd overlay (never written to disk), and `init_android.sh` recreates `dm-default-key` + `dm-linear` over verified pinned extents natively via Qualcomm HWKM. Every physical UFS partition except `sda84` (accessed strictly within pinned extents) remains kernel-locked `BLKROSET=1`; Modem EFS, Sony TA, and Android 17 FRP run exclusively from volatile RAM `/dev/loop2..7`.
 
-Stock `/data` (`/dev/block/dm-41` on `sda84`) uses hardware `dm-default-key` (`aes-xts-plain64`, `wrappedkey_v0`). `kexec_mod_arm64.ko` reads the live per-boot ephemeral HWKM wrapped key from `/proc/kexec_dm_key` into a RAM-only `tmpfs` initrd overlay (never written to disk), and `init_android.sh` recreates `dm-default-key` + `dm-linear` over pinned F2FS extents (`F2FS_IOC_SET_PIN_FILE`) natively via Qualcomm HWKM (no `qseecomd` needed).
+**One-command setup & boot (on Stock Android with privileged shell active):**
+```bash
+# 1. Extract payload.bin from a pdx214 ROM .zip, create userdata/metadata/persist, deploy /data/kexec/, and F2FS-pin -> /data/kexec_os/:
+bash deploy.sh --rom /path/to/lineage-24.0-*-pdx214-signed.zip --userdata-gb 8 --stage-rom
 
-**One-time setup (on Stock Android with `su`):**
-1. Prepare `system.img` (LineageOS 20.0 `arm64_bvN` raw ext4), `userdata.img`, `metadata.img`, and `persist.img` on PC (run `bash kexec/launcher/prep_gsi_tools.sh /path/to/gsi` to generate empty ext4 `userdata`/`metadata`/`persist` images).
-2. Deploy `/data/kexec/` AND push/F2FS-pin all 4 images into unencrypted `/data/kexec_gsi/` in one command (enforces ≥ 10 GiB free headroom on Stock `/data`, pins via `F2FS_IOC_SET_PIN_FILE`, and verifies zero holes/`fscrypt` extents):
+# 2. Boot LineageOS 24.0 from PC (or directly on-device via `su -c '/data/kexec/boot_kexec.sh --rom --boot'`):
+bash boot.sh --rom
+```
+*(Enforces >= 10 GiB free headroom on Stock `/data`, dynamically patches `libkm_compat.so` in RAM for PureSoft KeyMint via `patch_km_compat`, seeds isolated `persist.img` once strictly read-only from `/dev/sda3`, and verifies live `FIEMAP` tables before every boot. Pass `--hold` to pause at `telnet 192.168.7.2:2323` before `switch_root`.)*
+
+---
+
+## 4. Booting Android 13 GSI (LineageOS 20.0 — Frozen Profile)
+
+The frozen `kexec/profiles/los20-gsi/` profile preserves the verified **LineageOS 20.0 (`arm64_bvN`, Android 13)** GSI setup (`5.4.229-xperia-kexec`), mounting Stock `vendor_a` / `odm_a` / `oem_a` strictly read-only while supporting standalone internal-UFS (`/data/kexec_gsi/`) and PC USB-NBD (`--android`) modes.
+
+### Option A — Untethered Internal UFS Boot (`/data/kexec_gsi/`)
+
+1. Prepare `system.img` (LineageOS 20.0 `arm64_bvN` raw ext4), `userdata.img`, `metadata.img`, and `persist.img` on PC (`bash kexec/profiles/los20-gsi/prep_gsi_tools.sh /path/to/gsi`).
+2. Deploy `/data/kexec/` with `--profile los20-gsi` AND push/F2FS-pin all 4 images into unencrypted `/data/kexec_gsi/`:
    ```bash
-   bash deploy.sh --gsi-dir /path/to/gsi --stage-ufs
+   bash deploy.sh --profile los20-gsi --gsi-dir /path/to/gsi --stage-ufs
    ```
    *(Never use `/data/local/tmp/` as final storage — it is `fscrypt`-encrypted — and never run `mke2fs` directly on a pinned F2FS file.)*
 3. **Boot LineageOS 20.0 hands-free (from PC via `bash boot.sh --ufs`, or completely untethered from Termux with no PC/USB cable):**
    ```sh
    su -c '/data/kexec/boot_kexec.sh --ufs --boot'
    ```
-   `boot_kexec.sh --ufs` re-verifies all 4 pinned `FIEMAP` tables before every boot, packs the ephemeral key + extents in RAM, and auto-boots straight into LineageOS 20.0 (~29 s to desktop). Pass `--hold` if you want to pause at `telnet 192.168.7.2:2323` before `switch_root`.
+   Auto-boots straight into LineageOS 20.0 (~29 s to desktop) with native Android USB MTP + ADB (`VID_0FCE&PID_520D`). Pass `--hold` to pause at `telnet 192.168.7.2:2323` before `switch_root`.
 
 ### Option B — PC USB-NBD Boot (Development Fallback)
 
@@ -124,58 +142,61 @@ Stock `/data` (`/dev/block/dm-41` on `sda84`) uses hardware `dm-default-key` (`a
    ```bash
    bash boot.sh --android
    ```
-4. Connect via `telnet 192.168.7.2:2323` (or `python3 kexec/host/telnet_exec.py`) and run `touch /dev/.kexec_go`. Post-boot root shell stays on `telnet 192.168.7.2:2324`.
+4. Connect via `telnet 192.168.7.2:2323` (or `python3 kexec/host/telnet_exec.py`) and run `touch /dev/.kexec_go`. Post-boot shell stays on `telnet 192.168.7.2:2324`.
 
 ---
 
-## 4. Android 13 (LineageOS 20.0) Status Checklist
+## 5. Hardware Status Checklist (LOS 24.0 / Android 17 & LOS 20.0 / Android 13)
 
 Status legend: **Yes** = verified working, **No** = not working / masked in current build, **?** = not tested yet.
 
-| Feature | Status | Notes |
-| :--- | :---: | :--- |
-| Display (1080×2520, 120 Hz OLED) | **Yes** | `modeId=2` (120 Hz) works and persists in `userdata.img` |
-| Touchscreen (`sec_ts`) | **Yes** | Instant ~98 ms wake with `gpi.c` teardown patch |
-| Wi-Fi | **Yes** | `wlan0` connects normally |
-| Vibration / Haptics | **Yes** | Works |
-| Notification LED | **Yes** | Works |
-| USB MTP (File Transfer) & USB ADB | **Yes** | Native `ffs.mtp` + `ffs.adb` (`VID_0FCE&PID_520D`) in `--ufs` mode |
-| Camera | **No** | Camera HAL & CDSP masked in current baseline |
-| Modem / SIM / Cellular (4G LTE+) | **Yes** | `subsys8: modem` `ONLINE` (`lahaina.gen-3501-27`), SIM `LOADED`, 4G LTE+ CA & mobile data (`rmnet_data1`, QMI DSD enabled) |
-| Audio / Sound (Speaker / Mic / 3.5 mm) | **Yes** | Q6 `apr_audio_svc` + `lahaina-mtp-snd-card` (CS35L41 + WCD938x Jack) + `audioserver` live |
-| Battery Readings / Gauge | **Yes** | ADSP `pmic_glink` (`battery`/`usb`/`wireless`) up in ~0.6 s (`%`, `uV`, `temp`, status) |
-| Fingerprint Scanner | **No** | Not working (depends on QSEE / TEE HAL) |
-| Bluetooth | **Yes** | `STATE_ON` (`BLE_STARTED`, 13 profiles active over `/dev/ttyHS0`, 0 crashes) |
-| NFC | **Yes** | `/dev/pn553` + `nfc_snxxx@1.2` live over I2C (`NCI_Version: 32`, `mState=on`) |
-| GPS / GNSS | **Yes** | `android.hardware.gnss@2.1-service-qti` + `xtra-daemon` live (`MPSS.HI.4.3`, `Capabilities: 0x5f7f`) |
-| Sensors (Accel / Gyro / Prox / Light) | **Yes** | SLPI (`subsys7`) + `sscrpcd sensorspd`: all 28 h/w sensors (`lsm6dso`, `ak0991x`, `stk3x3x`, `bmp390`) live |
-| MicroSD Card | **?** | `mmc1` (`8804000.sdhci`) controller probes cleanly; not yet tested with a physical card |
-| Hardware Keystore / Widevine DRM | **No** | QSEE masked; PureSoft KeyMint RAM patch used for OS boot |
+| Feature | LOS 24.0 (A17) | LOS 20.0 (A13) | Notes |
+| :--- | :---: | :---: | :--- |
+| Display (1080×2520, 60/120 Hz HDR OLED) | **Yes** | **Yes** | 60/120 Hz + HDR modes (`a660_zap` GPU online) |
+| Touchscreen (`sec_ts`) | **Yes** | **Yes** | Instant ~98 ms wake with `gpi.c` teardown patch |
+| Wi-Fi (QCA6490 2.4 / 5 GHz) | **Yes** | **Yes** | `wlan:ONLINE:0`, `wlan0` scanning & connecting normally |
+| Vibration / Haptics (`cs40l2x`) | **Yes** | **Yes** | Works |
+| Notification LED | **Yes** | **Yes** | Works |
+| USB MTP & USB ADB | **Yes** | **Yes** | Native `ffs.mtp` + `ffs.adb` (`VID_0FCE`); `adbd` running |
+| Camera / CDSP (`subsys6`) | **No** | **No** | Camera HAL & CDSP masked (`camera.ko`/`sony_camera.ko` + 10 `/dev/v4l-subdev*` probe cleanly on LOS 24.0) |
+| Modem / SIM / Cellular (4G LTE+) | **Yes** | **Yes** | `subsys8: modem` `ONLINE` (`crash_count=0`), SIM `LOADED`, 4G LTE+ CA (`lifecell`), Voice/SMS/Data |
+| Audio / Sound (Speaker / Mic / 3.5 mm) | **Yes** | **Yes** | Q6 `apr_audio_svc` + `lahaina-mtp-snd-card` (CS35L41 + WCD938x Jack) + `audioserver` live |
+| Battery Readings / Gauge | **Yes** | **Yes** | ADSP `pmic_glink` (`%`, `uV`, `temp`, status) |
+| Fingerprint Scanner | **No** | **No** | Not working (depends on QSEE / TEE HAL) |
+| Bluetooth | **Yes** | **Yes** | `STATE_ON`, real BT MAC, profiles active |
+| NFC | **Yes** | **Yes** | NXP NFC HAL + `sn1x0` / `/dev/pn553` running |
+| GPS / GNSS | **Yes** | **Yes** | Hardware GNSS (`MPSS.HI.4.3`, `loc_launcher`, `xtra-daemon`) online |
+| Sensors (Accel / Gyro / Prox / Light) | **Yes** | **Yes** | SLPI (`subsys7`, `ONLINE:0`): all 28 h/w sensors running |
+| Hardware Video Codec (`venus`) | **Yes** | **Yes** | `subsys9: venus` `ONLINE:0` |
+| MicroSD Card | **?** | **?** | `mmc1` (`8804000.sdhci`) controller probes cleanly; not yet tested with a physical card |
+| Hardware Keystore / Widevine DRM | **No** | **No** | QSEE masked; dynamic `patch_km_compat` PureSoft KeyMint RAM patch used |
 
 ---
 
-## 5. Project Layout
+## 6. Project Layout
 
 ```text
 xper5/
-├── root.sh                     # [1] Root Stock Android over USB ADB
-├── build.sh                    # [2] Rebuild all kexec components from source
-├── deploy.sh                   # [3] Deploy /data/kexec/ (+ optional --gsi-dir pinning)
+├── root.sh                     # [1] Enable temporary privileged session on Stock Android
+├── build.sh                    # [2] Rebuild shared kexec tools, LKMs & profile kernels/initrds
+├── deploy.sh                   # [3] Deploy /data/kexec/ (+ --rom <rom.zip> or --gsi-dir pinning)
 ├── boot.sh                     # [4] Stage or boot guest OS/kernel over USB ADB
 │
 ├── kexec/
-│   ├── mod/                    # ARM64 kexec kernel module (j4nn-kexec-mod), build.sh & load_kexec.sh
-│   ├── kernel/                 # Guest 5.4 warm-kexec patch, apply_guest_config.sh & build.sh
-│   ├── launcher/               # On-device boot_kexec.sh, C sources (src/), initrd sources (initrd/) & build scripts
-│   └── host/                   # PC helpers: nbd_server.py, kmsg_receiver.py, telnet_exec.py, com_exec.ps1
+│   ├── mod/                    # Shared ARM64 kexec kernel module (j4nn-kexec-mod), build.sh & load_kexec.sh
+│   ├── launcher/               # Shared static C helpers (src/), minimal shell initrd & shared build scripts
+│   ├── host/                   # Shared PC helpers: extract_rom_zip.py, nbd_server.py, kmsg_receiver.py, telnet_exec.py, com_exec.ps1
+│   └── profiles/
+│       ├── los24/              # Active full Custom ROM profile (LOS 24.0 / A17, 5.4.302 kernel + modules, boot_kexec.sh, initrd/)
+│       └── los20-gsi/          # Frozen LOS 20.0 (A13) GSI profile (5.4.229 kernel, boot_kexec.sh, initrd/, prep_gsi_tools.sh)
 ├── root/
-│   ├── exploit/                # Temporary root exploit source, static binary, deploy_sog05.sh & post_exploit.sh
-│   ├── apk/                    # One-click Shizuku root APK source
+│   ├── exploit/                # Stock privilege helper source & scripts
+│   ├── apk/                    # One-click Shizuku companion APK source
 │   ├── kspatch/                # On-device ELF symbol rebaser
 │   └── ksu/                    # KernelSU loader (load_ksu.sh), patch_ksu.py & resolve_symbols.py
 ├── device/
 │   └── sog05-5.4.210/          # Stock live_pdx214.dtb, kallsyms.gz, kernel_config, kheaders.tar.xz, Module.symvers
-├── prebuilt/                   # [gitignored] Local build output or auto-downloaded GitHub Release assets
+├── prebuilt/                   # [gitignored] Local build output, ROM staging, or auto-downloaded GitHub Release assets
 └── legacy/
     ├── ghostboot/              # Original GhostBoot / GhostDisplay / X11 scripts
     ├── dsu/                    # Original DSU deployer & simg2img.py

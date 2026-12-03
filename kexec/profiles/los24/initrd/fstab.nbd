@@ -1,0 +1,11 @@
+# Iron-Rule-Safe NBD fstab for Xperia 5 III (pdx214) kexec LineageOS 20
+# NEVER references real userdata (sda84), metadata (sda48), persist (sda3), TA, or modemst*!
+#<src>          <mnt_point>            <type>  <mnt_flags>                                                                           <fs_mgr_flags>
+/dev/nbd2       /metadata              ext4    noatime,nosuid,nodev                                                                  wait,first_stage_mount
+/dev/nbd3       /mnt/vendor/persist    ext4    noatime,nosuid,nodev                                                                  wait
+/dev/nbd1       /data                  ext4    noatime,nosuid,nodev,barrier=1                                                        latemount,wait,check
+/dev/sda57      /vendor/firmware_mnt   vfat    ro,shortname=lower,uid=1000,gid=1000,dmask=227,fmask=337,context=u:object_r:firmware_file:s0 wait
+/dev/sda59      /vendor/dsp            ext4    ro,nosuid,nodev,barrier=1                                                             wait
+/dev/sda69      /vendor/vm-system      ext4    ro,nosuid,nodev,barrier=1                                                             wait
+/dev/sda58      /vendor/bt_firmware    vfat    ro,shortname=lower,uid=1002,gid=3002,dmask=227,fmask=337,context=u:object_r:bt_firmware_file:s0 wait
+/dev/sda66      /oem                   ext4    ro,barrier=1                                                                          wait

@@ -1,0 +1,934 @@
+diff --git a/drivers/dma/qcom/gpi.c b/drivers/dma/qcom/gpi.c
+index eb9aea785..7860dd2e0 100644
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -2665,12 +2665,70 @@ static int gpi_config(struct dma_chan *chan,
+ 			goto error_config_int;
+ 		}
+ 
++		/* Warm-kexec handover: tear down stale GPII hw state if left active */
++		{
++			u32 hw_ev_st = (gpi_read_reg(gpii, gpii->ev_cntxt_base_reg +
++						     CNTXT_0_CONFIG) &
++					GPI_GPII_n_EV_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++				       GPI_GPII_n_EV_CH_k_CNTXT_0_CHSTATE_SHFT;
++			bool need_teardown = (hw_ev_st != DEFAULT_EV_CH_STATE);
++
++			for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
++				u32 hw_ch_st = (gpi_read_reg(gpii,
++						gpii->gpii_chan[i].ch_cntxt_base_reg +
++						CNTXT_0_CONFIG) &
++						GPI_GPII_n_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++					       GPI_GPII_n_CH_k_CNTXT_0_CHSTATE_SHFT;
++				if (hw_ch_st != DEFAULT_CH_STATE)
++					need_teardown = true;
++			}
++			if (need_teardown) {
++				dev_warn(gpii->gpi_dev->dev,
++					 "warm-kexec: gpii%u stale hw ev_st=%u, tearing down\n",
++					 gpii->gpii_id, hw_ev_st);
++				for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
++					struct gpii_chan *c = &gpii->gpii_chan[i];
++					u32 hw_ch_st = (gpi_read_reg(gpii,
++							c->ch_cntxt_base_reg +
++							CNTXT_0_CONFIG) &
++							GPI_GPII_n_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++						       GPI_GPII_n_CH_k_CNTXT_0_CHSTATE_SHFT;
++					if (hw_ch_st == CH_STATE_STARTED)
++						gpi_send_cmd(gpii, c, GPI_CH_CMD_STOP);
++					if (hw_ch_st != DEFAULT_CH_STATE) {
++						gpi_send_cmd(gpii, c, GPI_CH_CMD_RESET);
++						gpi_send_cmd(gpii, c, GPI_CH_CMD_DE_ALLOC);
++					}
++				}
++				if (hw_ev_st != DEFAULT_EV_CH_STATE) {
++					gpi_send_cmd(gpii, NULL, GPI_EV_CMD_RESET);
++					gpi_send_cmd(gpii, NULL, GPI_EV_CMD_DEALLOC);
++				}
++			}
++		}
++
+ 		/* allocate event rings */
+ 		ret = gpi_alloc_ev_chan(gpii);
+ 		if (ret) {
+-			GPII_ERR(gpii, gpii_chan->chid,
+-				 "error alloc_ev_chan:%d\n", ret);
++			dev_warn(gpii->gpi_dev->dev,
++				 "warm-kexec: gpii%u alloc_ev_chan failed (%d), forced teardown+retry\n",
++				 gpii->gpii_id, ret);
++			for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
++				gpi_send_cmd(gpii, &gpii->gpii_chan[i], GPI_CH_CMD_STOP);
++				gpi_send_cmd(gpii, &gpii->gpii_chan[i], GPI_CH_CMD_RESET);
++				gpi_send_cmd(gpii, &gpii->gpii_chan[i], GPI_CH_CMD_DE_ALLOC);
++			}
++			gpi_send_cmd(gpii, NULL, GPI_EV_CMD_RESET);
++			gpi_send_cmd(gpii, NULL, GPI_EV_CMD_DEALLOC);
++			ret = gpi_alloc_ev_chan(gpii);
++			if (ret) {
++				GPII_ERR(gpii, gpii_chan->chid,
++					 "error alloc_ev_chan:%d\n", ret);
+ 				goto error_alloc_ev_ring;
++			}
++			dev_info(gpii->gpi_dev->dev,
++				 "warm-kexec: gpii%u alloc_ev_chan recovered!\n",
++				 gpii->gpii_id);
+ 		}
+ 
+ 		/* Allocate all channels */
+@@ -2719,7 +2777,7 @@ static int gpi_config(struct dma_chan *chan,
+ 	return ret;
+ 
+ error_start_chan:
+-	for (i = i - 1; i >= 0; i++) {
++	for (i = i - 1; i >= 0; i--) {
+ 		gpi_send_cmd(gpii, gpii_chan, GPI_CH_CMD_STOP);
+ 		gpi_send_cmd(gpii, gpii_chan, GPI_CH_CMD_RESET);
+ 	}
+diff --git a/drivers/gpu/msm/adreno_a6xx_gmu.c b/drivers/gpu/msm/adreno_a6xx_gmu.c
+index 07b1e1d24..77fb5bb88 100644
+--- a/drivers/gpu/msm/adreno_a6xx_gmu.c
++++ b/drivers/gpu/msm/adreno_a6xx_gmu.c
+@@ -2174,6 +2174,27 @@ static int a6xx_gmu_first_boot(struct adreno_device *adreno_dev)
+ 	if (ret)
+ 		goto gdsc_off;
+ 
++	/* kexec warm-handover: wake GPU RSCC if previous kernel left it asleep */
++	if (adreno_is_a650_family(adreno_dev) && gmu->rscc_virt) {
++		u32 rsc_st = readl(gmu->rscc_virt + (A6XX_GPU_RSCC_RSC_STATUS0_DRV0 << 2));
++		dev_info(&gmu->pdev->dev,
++			"kexec warm-handover: RSCC_STATUS0=0x%x, gpu_lvl=%u, bw_lvl=%u, gx1_vote=0x%x\n",
++			rsc_st, gmu->hfi.dcvs_table.gpu_level_num,
++			gmu->hfi.bw_table.bw_level_num,
++			gmu->hfi.dcvs_table.gx_votes[1].vote);
++		if (rsc_st & BIT(16)) {
++			set_bit(GMU_PRIV_RSCC_SLEEP_DONE, &gmu->flags);
++			ret = a6xx_rscc_wakeup_sequence(adreno_dev);
++			dev_info(&gmu->pdev->dev,
++				"kexec warm-handover: a6xx_rscc_wakeup_sequence rc=%d (new RSCC_STATUS0=0x%x)\n",
++				ret, readl(gmu->rscc_virt + (A6XX_GPU_RSCC_RSC_STATUS0_DRV0 << 2)));
++			if (ret)
++				goto clks_gdsc_off;
++		}
++	}
++	gmu_core_regwrite(device, A6XX_GMU_CM3_SYSRESET, 1);
++	wmb();
++
+ 	ret = a6xx_gmu_load_fw(adreno_dev);
+ 	if (ret)
+ 		goto clks_gdsc_off;
+diff --git a/drivers/gpu/msm/adreno_a6xx_hwsched.c b/drivers/gpu/msm/adreno_a6xx_hwsched.c
+index 02d7fe6c4..9dd058ae7 100644
+--- a/drivers/gpu/msm/adreno_a6xx_hwsched.c
++++ b/drivers/gpu/msm/adreno_a6xx_hwsched.c
+@@ -159,6 +159,27 @@ static int a6xx_hwsched_gmu_first_boot(struct adreno_device *adreno_dev)
+ 	if (ret)
+ 		goto gdsc_off;
+ 
++	/* kexec warm-handover: wake GPU RSCC if previous kernel left it asleep */
++	if (adreno_is_a650_family(adreno_dev) && gmu->rscc_virt) {
++		u32 rsc_st = readl(gmu->rscc_virt + (A6XX_GPU_RSCC_RSC_STATUS0_DRV0 << 2));
++		dev_info(&gmu->pdev->dev,
++			"kexec warm-handover: RSCC_STATUS0=0x%x, gpu_lvl=%u, bw_lvl=%u, gx1_vote=0x%x\n",
++			rsc_st, gmu->hfi.dcvs_table.gpu_level_num,
++			gmu->hfi.bw_table.bw_level_num,
++			gmu->hfi.dcvs_table.gx_votes[1].vote);
++		if (rsc_st & BIT(16)) {
++			set_bit(GMU_PRIV_RSCC_SLEEP_DONE, &gmu->flags);
++			ret = a6xx_rscc_wakeup_sequence(adreno_dev);
++			dev_info(&gmu->pdev->dev,
++				"kexec warm-handover: a6xx_rscc_wakeup_sequence rc=%d (new RSCC_STATUS0=0x%x)\n",
++				ret, readl(gmu->rscc_virt + (A6XX_GPU_RSCC_RSC_STATUS0_DRV0 << 2)));
++			if (ret)
++				goto clks_gdsc_off;
++		}
++	}
++	gmu_core_regwrite(device, A6XX_GMU_CM3_SYSRESET, 1);
++	wmb();
++
+ 	ret = a6xx_gmu_load_fw(adreno_dev);
+ 	if (ret)
+ 		goto clks_gdsc_off;
+diff --git a/drivers/mailbox/msm_qmp.c b/drivers/mailbox/msm_qmp.c
+index 5513358ef..dca4d235a 100644
+--- a/drivers/mailbox/msm_qmp.c
++++ b/drivers/mailbox/msm_qmp.c
+@@ -562,19 +562,37 @@ static void __qmp_rx_worker(struct qmp_mbox *mbox)
+ 	case LINK_DISCONNECTED:
+ 		mbox->version.version = desc.version;
+ 		mbox->version.features = desc.features;
+-		set_ucore_link_ack(mbox, desc.ucore.link_state);
+ 		if (desc.mcore.mailbox_size) {
+ 			mbox->mcore_mbox_size = desc.mcore.mailbox_size;
+ 			mbox->mcore_mbox_offset = desc.mcore.mailbox_offset;
+ 		}
+-		init_mcore_state(mbox);
+-		mbox->local_state = LINK_NEGOTIATION;
+-		mbox->rx_pkt.data = kzalloc(desc.ucore.mailbox_size,
+-					    GFP_KERNEL);
++		mbox->rx_pkt.data = kzalloc(desc.ucore.mailbox_size, GFP_KERNEL);
+ 		if (!mbox->rx_pkt.data) {
+ 			QMP_ERR(mdev->ilc, "Failed to allocate rx pkt\n");
+ 			break;
+ 		}
++		/* KEXEC WARM-HANDOVER FIX: adopt live AOP QMP link/channel */
++		if (desc.mcore.link_state == QMP_MBOX_LINK_UP &&
++		    desc.mcore.link_state_ack == QMP_MBOX_LINK_UP &&
++		    desc.ucore.link_state == QMP_MBOX_LINK_UP &&
++		    desc.ucore.link_state_ack == QMP_MBOX_LINK_UP) {
++			complete_all(&mbox->link_complete);
++			if (desc.mcore.ch_state == QMP_MBOX_CH_CONNECTED &&
++			    desc.mcore.ch_state_ack == QMP_MBOX_CH_CONNECTED &&
++			    desc.ucore.ch_state == QMP_MBOX_CH_CONNECTED &&
++			    desc.ucore.ch_state_ack == QMP_MBOX_CH_CONNECTED) {
++				mbox->local_state = CHANNEL_CONNECTED;
++				complete_all(&mbox->ch_complete);
++				pr_info("msm_qmp: adopted warm-handover AOP channel (CHANNEL_CONNECTED)\n");
++			} else {
++				mbox->local_state = LINK_CONNECTED;
++				pr_info("msm_qmp: adopted warm-handover AOP link (LINK_CONNECTED)\n");
++			}
++			break;
++		}
++		set_ucore_link_ack(mbox, desc.ucore.link_state);
++		init_mcore_state(mbox);
++		mbox->local_state = LINK_NEGOTIATION;
+ 		QMP_INFO(mdev->ilc, "Set to link negotiation\n");
+ 		send_irq(mdev);
+ 		break;
+diff --git a/drivers/soc/qcom/smp2p.c b/drivers/soc/qcom/smp2p.c
+index 508d39ce1..4da12b6ac 100644
+--- a/drivers/soc/qcom/smp2p.c
++++ b/drivers/soc/qcom/smp2p.c
+@@ -18,6 +18,7 @@
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+ #include <linux/spinlock.h>
++#include <linux/mutex.h>
+ #include <linux/pm_wakeup.h>
+ 
+ #include <linux/ipc_logging.h>
+@@ -145,6 +146,7 @@ struct qcom_smp2p {
+ 	bool ssr_ack_enabled;
+ 	bool ssr_ack;
+ 	bool open;
++	bool suppress_unenabled;
+ 
+ 	unsigned local_pid;
+ 	unsigned remote_pid;
+@@ -160,8 +162,12 @@ struct qcom_smp2p {
+ 
+ 	struct list_head inbound;
+ 	struct list_head outbound;
++	struct list_head list;
+ };
+ 
++static LIST_HEAD(qcom_smp2p_list);
++static DEFINE_MUTEX(qcom_smp2p_list_lock);
++
+ static void *ilc;
+ #define SMP2P_LOG_PAGE_CNT 2
+ #define SMP2P_INFO(x, ...)	\
+@@ -283,6 +289,8 @@ static void qcom_smp2p_notify_in(struct qcom_smp2p *smp2p)
+ 			continue;
+ 
+ 		for_each_set_bit(i, &status, 32) {
++			if (smp2p->suppress_unenabled && !test_bit(i, entry->irq_enabled))
++				continue;
+ 			if ((val & BIT(i) && test_bit(i, entry->irq_rising)) ||
+ 			    (!(val & BIT(i)) && test_bit(i, entry->irq_falling))) {
+ 				irq_pin = irq_find_mapping(entry->domain, i);
+@@ -476,9 +484,27 @@ static int qcom_smp2p_outbound_entry(struct qcom_smp2p *smp2p,
+ {
+ 	struct smp2p_smem_item *out = smp2p->out;
+ 	char buf[SMP2P_MAX_ENTRY_NAME] = {};
++	int i;
+ 
+-	/* Allocate an entry from the smem item */
+ 	strlcpy(buf, entry->name, SMP2P_MAX_ENTRY_NAME);
++
++	/* Warm-kexec: reuse existing outbound entry index/value if preserved in SMEM */
++	for (i = 0; i < out->valid_entries && i < SMP2P_MAX_ENTRY; i++) {
++		if (!strncmp(out->entries[i].name, buf, SMP2P_MAX_ENTRY_NAME)) {
++			entry->value = &out->entries[i].value;
++			dev_info(smp2p->dev,
++				 "warm-kexec: reused outbound entry %s idx=%d val=0x%x (pid=%u)\n",
++				 buf, i, readl(entry->value), smp2p->remote_pid);
++			goto register_state;
++		}
++	}
++
++	if (out->valid_entries >= SMP2P_MAX_ENTRY) {
++		dev_err(smp2p->dev, "outbound smp2p entries full for %s\n", buf);
++		return -ENOSPC;
++	}
++
++	/* Allocate an entry from the smem item */
+ 	memcpy(out->entries[out->valid_entries].name, buf, SMP2P_MAX_ENTRY_NAME);
+ 
+ 	/* Make the logical entry reference the physical value */
+@@ -486,6 +512,7 @@ static int qcom_smp2p_outbound_entry(struct qcom_smp2p *smp2p,
+ 
+ 	out->valid_entries++;
+ 
++register_state:
+ 	entry->state = qcom_smem_state_register(node, &smp2p_state_ops, entry);
+ 	if (IS_ERR(entry->state)) {
+ 		dev_err(smp2p->dev, "failed to register qcom_smem_state\n");
+@@ -516,6 +543,21 @@ static int qcom_smp2p_alloc_outbound_item(struct qcom_smp2p *smp2p)
+ 		return PTR_ERR(out);
+ 	}
+ 
++	if (ret == -EEXIST &&
++	    out->magic == SMP2P_MAGIC &&
++	    out->version == SMP2P_VERSION &&
++	    out->local_pid == smp2p->local_pid &&
++	    out->remote_pid == smp2p->remote_pid &&
++	    out->total_entries == SMP2P_MAX_ENTRY &&
++	    out->valid_entries <= SMP2P_MAX_ENTRY) {
++		smp2p->ssr_ack = !!(out->flags & BIT(SMP2P_FLAGS_RESTART_ACK_BIT));
++		smp2p->out = out;
++		dev_info(smp2p->dev,
++			 "warm-kexec: preserved outbound SMP2P item (pid=%u valid=%u flags=0x%x)\n",
++			 pid, out->valid_entries, out->flags);
++		return 0;
++	}
++
+ 	memset(out, 0, sizeof(*out));
+ 	out->magic = SMP2P_MAGIC;
+ 	out->local_pid = smp2p->local_pid;
+@@ -683,9 +725,17 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
+ 
+ 	enable_irq_wake(smp2p->irq);
+ 
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_add_tail(&smp2p->list, &qcom_smp2p_list);
++	mutex_unlock(&qcom_smp2p_list_lock);
++
+ 	return 0;
+ 
+ unreg_ws:
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_del(&smp2p->list);
++	mutex_unlock(&qcom_smp2p_list_lock);
++
+ 	wakeup_source_unregister(smp2p->ws);
+ 
+ unwind_interfaces:
+@@ -711,6 +761,162 @@ static int qcom_smp2p_probe(struct platform_device *pdev)
+ 	return -EINVAL;
+ }
+ 
++
++
++void qcom_smp2p_warm_kexec_quiesce(unsigned int remote_pid, bool enable)
++{
++	struct qcom_smp2p *smp2p;
++
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_for_each_entry(smp2p, &qcom_smp2p_list, list) {
++		if (smp2p->remote_pid == remote_pid)
++			smp2p->suppress_unenabled = enable;
++	}
++	mutex_unlock(&qcom_smp2p_list_lock);
++}
++EXPORT_SYMBOL_GPL(qcom_smp2p_warm_kexec_quiesce);
++
++void qcom_smp2p_warm_kexec_reset(unsigned int remote_pid)
++{
++	struct qcom_smp2p *smp2p;
++	struct smp2p_entry *entry;
++	size_t size;
++	int i;
++
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_for_each_entry(smp2p, &qcom_smp2p_list, list) {
++		if (smp2p->remote_pid != remote_pid)
++			continue;
++
++		if (!smp2p->in) {
++			struct smp2p_smem_item *in;
++
++			in = qcom_smem_get(smp2p->remote_pid,
++					   smp2p->smem_items[SMP2P_INBOUND],
++					   &size);
++			if (!IS_ERR_OR_NULL(in))
++				smp2p->in = in;
++		}
++
++		if (smp2p->in) {
++			for (i = 0; i < SMP2P_MAX_ENTRY; i++)
++				writel(0, &smp2p->in->entries[i].value);
++			wmb();
++
++			if (smp2p->out) {
++				bool rdone = !!(smp2p->in->flags &
++						BIT(SMP2P_FLAGS_RESTART_DONE_BIT));
++				u32 val = smp2p->out->flags &
++					  ~BIT(SMP2P_FLAGS_RESTART_ACK_BIT);
++				if (rdone)
++					val |= BIT(SMP2P_FLAGS_RESTART_ACK_BIT);
++				smp2p->ssr_ack = rdone;
++				smp2p->out->flags = val;
++				/* Clear stale outbound ipa bits while modem is in reset */
++				if (remote_pid == 1) {
++					for (i = 0; i < smp2p->out->valid_entries && i < SMP2P_MAX_ENTRY; i++) {
++						if (!strncmp(smp2p->out->entries[i].name, "ipa", SMP2P_MAX_ENTRY_NAME))
++							writel(0, &smp2p->out->entries[i].value);
++					}
++				}
++				wmb();
++			}
++		}
++
++		list_for_each_entry(entry, &smp2p->inbound, node) {
++			entry->last_value = 0;
++			bitmap_zero(entry->irq_pending, 32);
++		}
++		smp2p->suppress_unenabled = false;
++		mb();
++		dev_info(smp2p->dev,
++			 "warm-kexec: reset inbound SMP2P state for remote_pid=%u (in=%p)\n",
++			 remote_pid, smp2p->in);
++	}
++	mutex_unlock(&qcom_smp2p_list_lock);
++}
++EXPORT_SYMBOL_GPL(qcom_smp2p_warm_kexec_reset);
++
++void qcom_smp2p_warm_kexec_dump(unsigned int remote_pid, const char *tag)
++{
++	struct qcom_smp2p *smp2p;
++	size_t size;
++	int i;
++
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_for_each_entry(smp2p, &qcom_smp2p_list, list) {
++		if (smp2p->remote_pid != remote_pid)
++			continue;
++
++		if (!smp2p->in) {
++			struct smp2p_smem_item *in = qcom_smem_get(
++				smp2p->remote_pid, smp2p->smem_items[SMP2P_INBOUND], &size);
++			if (!IS_ERR_OR_NULL(in))
++				smp2p->in = in;
++		}
++		dev_info(smp2p->dev,
++			 "warm-kexec[%s] pid=%u open=%d ssr_en=%d ssr_ack=%d\n",
++			 tag, remote_pid, smp2p->open, smp2p->ssr_ack_enabled, smp2p->ssr_ack);
++		if (smp2p->out) {
++			dev_info(smp2p->dev,
++				 "warm-kexec[%s] OUT magic=0x%x ver=%u feat=0x%x flags=0x%x valid=%u\n",
++				 tag, smp2p->out->magic, smp2p->out->version,
++				 smp2p->out->features, smp2p->out->flags, smp2p->out->valid_entries);
++			for (i = 0; i < smp2p->out->valid_entries && i < SMP2P_MAX_ENTRY; i++)
++				dev_info(smp2p->dev, "warm-kexec[%s] OUT[%d] %.16s=0x%08x\n",
++					 tag, i, smp2p->out->entries[i].name,
++					 readl(&smp2p->out->entries[i].value));
++		}
++		if (smp2p->in) {
++			dev_info(smp2p->dev,
++				 "warm-kexec[%s] IN  magic=0x%x ver=%u feat=0x%x flags=0x%x valid=%u\n",
++				 tag, smp2p->in->magic, smp2p->in->version,
++				 smp2p->in->features, smp2p->in->flags, smp2p->in->valid_entries);
++			for (i = 0; i < smp2p->in->valid_entries && i < SMP2P_MAX_ENTRY; i++)
++				dev_info(smp2p->dev, "warm-kexec[%s] IN [%d] %.16s=0x%08x\n",
++					 tag, i, smp2p->in->entries[i].name,
++					 readl(&smp2p->in->entries[i].value));
++		}
++	}
++	mutex_unlock(&qcom_smp2p_list_lock);
++}
++EXPORT_SYMBOL_GPL(qcom_smp2p_warm_kexec_dump);
++
++u32 qcom_smp2p_warm_kexec_in_val(unsigned int remote_pid, const char *entry_name)
++{
++	struct qcom_smp2p *smp2p;
++	size_t size;
++	u32 val = 0;
++	int i;
++
++	mutex_lock(&qcom_smp2p_list_lock);
++	list_for_each_entry(smp2p, &qcom_smp2p_list, list) {
++		if (smp2p->remote_pid != remote_pid)
++			continue;
++		if (!smp2p->in) {
++			struct smp2p_smem_item *in = qcom_smem_get(
++				smp2p->remote_pid, smp2p->smem_items[SMP2P_INBOUND], &size);
++			if (!IS_ERR_OR_NULL(in))
++				smp2p->in = in;
++		}
++		if (smp2p->in && smp2p->in->magic == SMP2P_MAGIC) {
++			for (i = 0; i < smp2p->in->valid_entries && i < SMP2P_MAX_ENTRY; i++) {
++				if (!strncmp(smp2p->in->entries[i].name, entry_name,
++					     SMP2P_MAX_ENTRY_NAME)) {
++					val = readl(&smp2p->in->entries[i].value);
++					break;
++				}
++			}
++		}
++		break;
++	}
++	mutex_unlock(&qcom_smp2p_list_lock);
++	return val;
++}
++EXPORT_SYMBOL_GPL(qcom_smp2p_warm_kexec_in_val);
++
++
++
+ static int qcom_smp2p_remove(struct platform_device *pdev)
+ {
+ 	struct qcom_smp2p *smp2p = platform_get_drvdata(pdev);
+diff --git a/drivers/soc/qcom/subsys-pil-tz.c b/drivers/soc/qcom/subsys-pil-tz.c
+index e8352d6bb..070ed1c0d 100644
+--- a/drivers/soc/qcom/subsys-pil-tz.c
++++ b/drivers/soc/qcom/subsys-pil-tz.c
+@@ -29,6 +29,11 @@
+ #include <linux/soc/qcom/smem.h>
+ #include <linux/soc/qcom/smem_state.h>
+ 
++extern void qcom_smp2p_warm_kexec_quiesce(unsigned int remote_pid, bool enable);
++extern void qcom_smp2p_warm_kexec_reset(unsigned int remote_pid);
++extern void qcom_smp2p_warm_kexec_dump(unsigned int remote_pid, const char *tag);
++extern u32 qcom_smp2p_warm_kexec_in_val(unsigned int remote_pid, const char *entry_name);
++
+ #include "peripheral-loader.h"
+ 
+ #define PIL_TZ_AVG_BW  0
+@@ -104,6 +109,9 @@ struct pil_tz_data {
+ 	bool boot_enabled;
+ 	bool enable_bus_scaling;
+ 	bool keep_proxy_regs_on;
++	bool warm_kexec_shutdown_done;
++	bool warm_kexec_booting;
++	bool warm_kexec_boot_crashed;
+ 	struct completion err_ready;
+ 	struct completion stop_ack;
+ 	struct completion shutdown_ack;
+@@ -807,12 +815,170 @@ static int subsys_shutdown(const struct subsys_desc *subsys, bool force_stop)
+ 	return 0;
+ }
+ 
++static int subsys_warm_kexec_pre_shutdown(struct pil_tz_data *d)
++{
++	struct pil_desc *pil = &d->desc;
++	static const unsigned int glink_items[] = { 478, 479, 480 };
++	unsigned int rpid = 0;
++	unsigned long ack_ret = 0;
++	u32 sd_ret;
++	int ret, gi;
++
++	if (d->warm_kexec_shutdown_done || d->subsys_desc.no_auth || !d->subsys_desc.name)
++		return 0;
++
++	if (!strcmp(d->subsys_desc.name, "modem"))
++		rpid = 1;
++	else if (!strcmp(d->subsys_desc.name, "adsp"))
++		rpid = 2;
++	else if (!strcmp(d->subsys_desc.name, "slpi"))
++		rpid = 3;
++	else if (!strcmp(d->subsys_desc.name, "cdsp"))
++		rpid = 5;
++	else
++		return 0;
++
++	if (!d->state || !d->stop_ack_irq) {
++		pr_err("warm-kexec: %s missing state=%p or stop_ack_irq=%d, aborting safely\n",
++		       d->subsys_desc.name, d->state, d->stop_ack_irq);
++		return -ENODEV;
++	}
++
++	qcom_smp2p_warm_kexec_quiesce(rpid, true);
++	if (qcom_smp2p_warm_kexec_in_val(rpid, "slave-kernel") & BIT(0)) {
++		pr_info("warm-kexec: %s already halted in ERR_FATAL (slave-kernel=0x%x), skipping force_stop\n",
++			d->subsys_desc.name,
++			qcom_smp2p_warm_kexec_in_val(rpid, "slave-kernel"));
++		log_failure_reason(d);
++	} else {
++		reinit_completion(&d->stop_ack);
++		enable_irq(d->stop_ack_irq);
++		pr_info("warm-kexec: %s asserting SMP2P force_stop (bit=%d)\n",
++			d->subsys_desc.name, d->force_stop_bit);
++		qcom_smem_state_update_bits(d->state,
++					    BIT(d->force_stop_bit),
++					    BIT(d->force_stop_bit));
++		ack_ret = wait_for_completion_timeout(&d->stop_ack,
++						      msecs_to_jiffies(2000));
++		qcom_smem_state_update_bits(d->state,
++					    BIT(d->force_stop_bit), 0);
++		disable_irq(d->stop_ack_irq);
++		pr_info("warm-kexec: %s stop_ack wait ret=%lu\n",
++			d->subsys_desc.name, ack_ret);
++		if (!ack_ret) {
++			if (rpid == 1) {
++				qcom_smp2p_warm_kexec_dump(rpid, "timeout");
++				log_failure_reason(d);
++			}
++			qcom_smp2p_warm_kexec_quiesce(rpid, false);
++			pr_err("warm-kexec: %s timed out on stop_ack, aborting pas_shutdown safely\n",
++			       d->subsys_desc.name);
++			return -ETIMEDOUT;
++		}
++	}
++
++	ret = do_bus_scaling_request(pil, 1);
++	if (ret) {
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = enable_regulators(d, pil->dev, d->proxy_regs, d->proxy_reg_count, true);
++	if (ret) {
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = prepare_enable_clocks(pil->dev, d->proxy_clks, d->proxy_clk_count);
++	if (ret) {
++		disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = enable_regulators(d, pil->dev, d->regs, d->reg_count, false);
++	if (ret) {
++		disable_unprepare_clocks(d->proxy_clks, d->proxy_clk_count);
++		disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++	ret = prepare_enable_clocks(pil->dev, d->clks, d->clk_count);
++	if (ret) {
++		disable_regulators(d, d->regs, d->reg_count, false);
++		disable_unprepare_clocks(d->proxy_clks, d->proxy_clk_count);
++		disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++		do_bus_scaling_request(pil, 0);
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		return ret;
++	}
++
++	pr_info("warm-kexec: %s (pas_id=%u) calling qcom_scm_pas_shutdown after stop_ack\n",
++		d->subsys_desc.name, d->pas_id);
++	sd_ret = qcom_scm_pas_shutdown(d->pas_id);
++	pr_info("warm-kexec: %s (pas_id=%u) qcom_scm_pas_shutdown returned %u\n",
++		d->subsys_desc.name, d->pas_id, sd_ret);
++
++	disable_unprepare_clocks(d->clks, d->clk_count);
++	disable_regulators(d, d->regs, d->reg_count, false);
++	disable_unprepare_clocks(d->proxy_clks, d->proxy_clk_count);
++	disable_regulators(d, d->proxy_regs, d->proxy_reg_count, false);
++	do_bus_scaling_request(pil, 0);
++
++	if (sd_ret) {
++		qcom_smp2p_warm_kexec_quiesce(rpid, false);
++		pr_err("warm-kexec: %s pas_shutdown failed (%u), aborting to prevent Stage-2 fault\n",
++		       d->subsys_desc.name, sd_ret);
++		return -EIO;
++	}
++
++	/* Reset stale warm-kexec GLINK SMEM descriptor & FIFOs + inbound SMP2P while DSP is in reset */
++	for (gi = 0; gi < ARRAY_SIZE(glink_items); gi++) {
++		size_t sz = 0;
++		void *ptr = qcom_smem_get(rpid, glink_items[gi], &sz);
++		if (!IS_ERR_OR_NULL(ptr) && sz > 0) {
++			memset_io(ptr, 0, sz);
++			pr_info("warm-kexec: %s cleared SMEM item %u (%zu bytes) rpid=%u\n",
++				d->subsys_desc.name, glink_items[gi], sz, rpid);
++		}
++	}
++	wmb();
++	qcom_smp2p_warm_kexec_reset(rpid);
++	d->warm_kexec_shutdown_done = true;
++	d->subsys_desc.ignore_ssr_failure = true;
++	return 0;
++}
++
++static unsigned int subsys_warm_kexec_rpid(const char *name)
++{
++	if (!name)
++		return 0;
++	if (!strcmp(name, "modem"))
++		return 1;
++	if (!strcmp(name, "adsp"))
++		return 2;
++	if (!strcmp(name, "slpi"))
++		return 3;
++	if (!strcmp(name, "cdsp"))
++		return 5;
++	return 0;
++}
++
+ static int subsys_powerup(const struct subsys_desc *subsys)
+ {
+ 	struct pil_tz_data *d = subsys_to_data(subsys);
++	unsigned int warm_rpid = d->subsys_desc.no_auth ? 0 :
++				 subsys_warm_kexec_rpid(d->subsys_desc.name);
++	bool can_retry_warm = !d->warm_kexec_shutdown_done && warm_rpid;
+ 	int ret = 0;
+ 
++	ret = subsys_warm_kexec_pre_shutdown(d);
++	if (ret)
++		return ret;
++
++retry_warm_kexec:
+ 	reinit_completion(&d->err_ready);
++	WRITE_ONCE(d->warm_kexec_boot_crashed, false);
+ 
+ 	if (d->stop_ack_irq)
+ 		reinit_completion(&d->stop_ack);
+@@ -820,17 +986,33 @@ static int subsys_powerup(const struct subsys_desc *subsys)
+ 	d->desc.fw_name = subsys->fw_name;
+ 	ret = pil_boot(&d->desc);
+ 	if (ret) {
+-		pr_err("pil_boot failed for %s\n",  d->subsys_desc.name);
++		pr_err("pil_boot failed for %s\n", d->subsys_desc.name);
+ 		return ret;
+ 	}
+ 
+ 	pr_info("pil_boot is successful from %s and waiting for error ready\n",
+-				d->subsys_desc.name);
++		d->subsys_desc.name);
++	WRITE_ONCE(d->warm_kexec_booting, can_retry_warm);
++	smp_wmb();
+ 	subsys_enable_all_irqs(d);
+ 	ret = wait_for_err_ready(d);
++	WRITE_ONCE(d->warm_kexec_booting, false);
++	smp_rmb();
++
++	if (!ret && READ_ONCE(d->warm_kexec_boot_crashed)) {
++		pr_info("warm-kexec: %s crashed during first boot (peer GLINK sync), retrying cleanly\n",
++			d->subsys_desc.name);
++		subsys_disable_all_irqs(d);
++		pil_shutdown(&d->desc);
++		if (warm_rpid)
++			qcom_smp2p_warm_kexec_reset(warm_rpid);
++		can_retry_warm = false;
++		goto retry_warm_kexec;
++	}
++
+ 	if (ret) {
+ 		pr_err("%s failed to get error ready for %s\n", __func__,
+-			d->subsys_desc.name);
++		       d->subsys_desc.name);
+ 		pil_shutdown(&d->desc);
+ 		subsys_disable_all_irqs(d);
+ 	}
+@@ -920,6 +1102,13 @@ static irqreturn_t subsys_err_fatal_intr_handler (int irq, void *drv_data)
+ 							d->subsys_desc.name);
+ 		return IRQ_HANDLED;
+ 	}
++	if (READ_ONCE(d->warm_kexec_booting)) {
++		log_failure_reason(d);
++		WRITE_ONCE(d->warm_kexec_boot_crashed, true);
++		smp_wmb();
++		complete(&d->err_ready);
++		return IRQ_HANDLED;
++	}
+ #ifdef CONFIG_QGKI_MSM_BOOT_TIME_MARKER
+ 	if (!strcmp(d->subsys_desc.name, "modem"))
+ 		update_marker("M - Modem crash");
+@@ -942,6 +1131,13 @@ static irqreturn_t subsys_wdog_bite_irq_handler(int irq, void *drv_data)
+ 	if (d->subsys_desc.system_debug)
+ 		panic("%s: System ramdump requested. Triggering device restart!\n",
+ 							__func__);
++	if (READ_ONCE(d->warm_kexec_booting)) {
++		log_failure_reason(d);
++		WRITE_ONCE(d->warm_kexec_boot_crashed, true);
++		smp_wmb();
++		complete(&d->err_ready);
++		return IRQ_HANDLED;
++	}
+ 	subsys_set_crash_status(d->subsys, CRASH_STATUS_WDOG_BITE);
+ 	log_failure_reason(d);
+ 	subsystem_restart_dev(d->subsys);
+diff --git a/techpack/dataipa/drivers/platform/msm/gsi/gsi.c b/techpack/dataipa/drivers/platform/msm/gsi/gsi.c
+index c745d4ba7..317c55cb4 100644
+--- a/techpack/dataipa/drivers/platform/msm/gsi/gsi.c
++++ b/techpack/dataipa/drivers/platform/msm/gsi/gsi.c
+@@ -1101,6 +1101,111 @@ int gsi_unmap_base(void)
+ }
+ EXPORT_SYMBOL(gsi_unmap_base);
+ 
++
++static void gsi_warm_kexec_teardown_stale(int ee)
++{
++	u32 i, val, st, cmd;
++	int poll;
++
++	/* 1. Tear down any stale warm-kexec GSI channels left allocated by stock OS */
++	for (i = 0; i < gsi_ctx->max_ch; i++) {
++		val = gsi_readl(gsi_ctx->base + GSI_EE_n_GSI_CH_k_CNTXT_0_OFFS(i, ee));
++		st = (val & GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++		     GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_SHFT;
++		if (st == GSI_CHAN_STATE_NOT_ALLOCATED)
++			continue;
++
++		pr_info("gsi warm-kexec: ee=%d stale ch=%u state=%u, tearing down\n",
++			ee, i, st);
++
++		if (st == GSI_CHAN_STATE_STARTED ||
++		    st == GSI_CHAN_STATE_STOP_IN_PROC ||
++		    st == GSI_CHAN_STATE_FLOW_CONTROL) {
++			cmd = ((i << GSI_EE_n_GSI_CH_CMD_CHID_SHFT) & GSI_EE_n_GSI_CH_CMD_CHID_BMSK) |
++			      ((GSI_CH_STOP << GSI_EE_n_GSI_CH_CMD_OPCODE_SHFT) & GSI_EE_n_GSI_CH_CMD_OPCODE_BMSK);
++			gsi_writel(cmd, gsi_ctx->base + GSI_EE_n_GSI_CH_CMD_OFFS(ee));
++			for (poll = 0; poll < 50; poll++) {
++				val = gsi_readl(gsi_ctx->base + GSI_EE_n_GSI_CH_k_CNTXT_0_OFFS(i, ee));
++				st = (val & GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++				     GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_SHFT;
++				if (st == GSI_CHAN_STATE_STOPPED || st == GSI_CHAN_STATE_ALLOCATED ||
++				    st == GSI_CHAN_STATE_NOT_ALLOCATED)
++					break;
++				usleep_range(500, 1000);
++			}
++		}
++
++		cmd = ((i << GSI_EE_n_GSI_CH_CMD_CHID_SHFT) & GSI_EE_n_GSI_CH_CMD_CHID_BMSK) |
++		      ((GSI_CH_RESET << GSI_EE_n_GSI_CH_CMD_OPCODE_SHFT) & GSI_EE_n_GSI_CH_CMD_OPCODE_BMSK);
++		gsi_writel(cmd, gsi_ctx->base + GSI_EE_n_GSI_CH_CMD_OFFS(ee));
++		for (poll = 0; poll < 50; poll++) {
++			val = gsi_readl(gsi_ctx->base + GSI_EE_n_GSI_CH_k_CNTXT_0_OFFS(i, ee));
++			st = (val & GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++			     GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_SHFT;
++			if (st == GSI_CHAN_STATE_ALLOCATED || st == GSI_CHAN_STATE_NOT_ALLOCATED)
++				break;
++			usleep_range(500, 1000);
++		}
++
++		cmd = ((i << GSI_EE_n_GSI_CH_CMD_CHID_SHFT) & GSI_EE_n_GSI_CH_CMD_CHID_BMSK) |
++		      ((GSI_CH_DE_ALLOC << GSI_EE_n_GSI_CH_CMD_OPCODE_SHFT) & GSI_EE_n_GSI_CH_CMD_OPCODE_BMSK);
++		gsi_writel(cmd, gsi_ctx->base + GSI_EE_n_GSI_CH_CMD_OFFS(ee));
++		for (poll = 0; poll < 50; poll++) {
++			val = gsi_readl(gsi_ctx->base + GSI_EE_n_GSI_CH_k_CNTXT_0_OFFS(i, ee));
++			st = (val & GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++			     GSI_EE_n_GSI_CH_k_CNTXT_0_CHSTATE_SHFT;
++			if (st == GSI_CHAN_STATE_NOT_ALLOCATED)
++				break;
++			usleep_range(500, 1000);
++		}
++		pr_info("gsi warm-kexec: ee=%d ch=%u final state=%u\n", ee, i, st);
++	}
++
++	/* 2. Tear down any stale warm-kexec GSI event rings */
++	for (i = 0; i < gsi_ctx->max_ev; i++) {
++		val = gsi_readl(gsi_ctx->base + GSI_EE_n_EV_CH_k_CNTXT_0_OFFS(i, ee));
++		st = (val & GSI_EE_n_EV_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++		     GSI_EE_n_EV_CH_k_CNTXT_0_CHSTATE_SHFT;
++		if (st == GSI_EVT_RING_STATE_NOT_ALLOCATED)
++			continue;
++
++		pr_info("gsi warm-kexec: ee=%d stale ev=%u state=%u, tearing down\n",
++			ee, i, st);
++
++		cmd = ((i << GSI_EE_n_EV_CH_CMD_CHID_SHFT) & GSI_EE_n_EV_CH_CMD_CHID_BMSK) |
++		      ((GSI_EVT_RESET << GSI_EE_n_EV_CH_CMD_OPCODE_SHFT) & GSI_EE_n_EV_CH_CMD_OPCODE_BMSK);
++		gsi_writel(cmd, gsi_ctx->base + GSI_EE_n_EV_CH_CMD_OFFS(ee));
++		for (poll = 0; poll < 50; poll++) {
++			val = gsi_readl(gsi_ctx->base + GSI_EE_n_EV_CH_k_CNTXT_0_OFFS(i, ee));
++			st = (val & GSI_EE_n_EV_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++			     GSI_EE_n_EV_CH_k_CNTXT_0_CHSTATE_SHFT;
++			if (st == GSI_EVT_RING_STATE_ALLOCATED || st == GSI_EVT_RING_STATE_NOT_ALLOCATED)
++				break;
++			usleep_range(500, 1000);
++		}
++
++		cmd = ((i << GSI_EE_n_EV_CH_CMD_CHID_SHFT) & GSI_EE_n_EV_CH_CMD_CHID_BMSK) |
++		      ((GSI_EVT_DE_ALLOC << GSI_EE_n_EV_CH_CMD_OPCODE_SHFT) & GSI_EE_n_EV_CH_CMD_OPCODE_BMSK);
++		gsi_writel(cmd, gsi_ctx->base + GSI_EE_n_EV_CH_CMD_OFFS(ee));
++		for (poll = 0; poll < 50; poll++) {
++			val = gsi_readl(gsi_ctx->base + GSI_EE_n_EV_CH_k_CNTXT_0_OFFS(i, ee));
++			st = (val & GSI_EE_n_EV_CH_k_CNTXT_0_CHSTATE_BMSK) >>
++			     GSI_EE_n_EV_CH_k_CNTXT_0_CHSTATE_SHFT;
++			if (st == GSI_EVT_RING_STATE_NOT_ALLOCATED)
++				break;
++			usleep_range(500, 1000);
++		}
++		pr_info("gsi warm-kexec: ee=%d ev=%u final state=%u\n", ee, i, st);
++	}
++
++	/* Clear all latched status IRQs before enabling GSI interrupts */
++	gsi_writel(~0U, gsi_ctx->base + GSI_EE_n_CNTXT_SRC_GSI_CH_IRQ_CLR_OFFS(ee));
++	gsi_writel(~0U, gsi_ctx->base + GSI_EE_n_CNTXT_SRC_EV_CH_IRQ_CLR_OFFS(ee));
++	gsi_writel(~0U, gsi_ctx->base + GSI_EE_n_CNTXT_SRC_IEOB_IRQ_CLR_OFFS(ee));
++	gsi_writel(~0U, gsi_ctx->base + GSI_EE_n_CNTXT_GLOB_IRQ_CLR_OFFS(ee));
++	gsi_writel(~0U, gsi_ctx->base + GSI_EE_n_CNTXT_GSI_IRQ_CLR_OFFS(ee));
++}
++
+ int gsi_register_device(struct gsi_per_props *props, unsigned long *dev_hdl)
+ {
+ 	int res;
+@@ -1328,6 +1433,15 @@ int gsi_register_device(struct gsi_per_props *props, unsigned long *dev_hdl)
+ 			((1 << (props->mhi_er_id_limits[1] + 1)) - 1) ^
+ 			((1 << (props->mhi_er_id_limits[0])) - 1);
+ 
++	/* Warm-kexec: tear down any stale Stock GSI channels/event rings BEFORE enabling IRQs */
++	if (gsi_readl(gsi_ctx->base + GSI_EE_n_GSI_STATUS_OFFS(props->ee)) &
++	    GSI_EE_n_GSI_STATUS_ENABLED_BMSK) {
++		disable_irq(props->irq);
++		__gsi_config_type_irq(props->ee, ~0, 0);
++		gsi_warm_kexec_teardown_stale(props->ee);
++		enable_irq(props->irq);
++	}
++
+ 	/*
+ 	 * enable all interrupts but GSI_BREAK_POINT.
+ 	 * Inter EE commands / interrupt are no supported.
+diff --git a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_qmi_service.c b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_qmi_service.c
+index ad128a512..aaa4d0e0d 100644
+--- a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_qmi_service.c
++++ b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_qmi_service.c
+@@ -668,7 +668,8 @@ static int ipa3_qmi_init_modem_send_sync_msg(void)
+ 	resp_desc.msg_id = QMI_IPA_INIT_MODEM_DRIVER_RESP_V01;
+ 	resp_desc.ei_array = ipa3_init_modem_driver_resp_msg_data_v01_ei;
+ 
+-	pr_info("Sending QMI_IPA_INIT_MODEM_DRIVER_REQ_V01\n");
++	pr_info("Sending QMI_IPA_INIT_MODEM_DRIVER_REQ_V01 (is_ssr_bootup=%u valid=%u)\n",
++		req.is_ssr_bootup, req.is_ssr_bootup_valid);
+ 	if (unlikely(!ipa_q6_clnt))
+ 		return -ETIMEDOUT;
+ 	rc = ipa3_qmi_send_req_wait(ipa_q6_clnt,
+diff --git a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_uc.c b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_uc.c
+index 96a73878b..382b24549 100644
+--- a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_uc.c
++++ b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/ipa_uc.c
+@@ -1098,6 +1098,22 @@ int ipa3_uc_interface_init(void)
+ 	}
+ 	ipa3_ctx->uc_ctx.uc_inited = true;
+ 
++	/* Warm-kexec: if Stock Android already booted IPA uC (HWP), detect it from IPA SRAM
++	 * so QMI_IPA_INIT_MODEM_DRIVER_REQ sends is_ssr_bootup=1 and WDI/Modem see uC ready. */
++	{
++		u16 uc_ver = readw(&ipa3_ctx->uc_ctx.uc_sram_mmio->interfaceVersionCommon);
++		u8 uc_st = readb(&ipa3_ctx->uc_ctx.uc_sram_mmio->hwState);
++		u8 uc_rsp = readb(&ipa3_ctx->uc_ctx.uc_sram_mmio->responseOp);
++		u8 uc_cmd = readb(&ipa3_ctx->uc_ctx.uc_sram_mmio->cmdOp);
++
++		pr_info("ipa_uc warm-kexec: SRAM ver=0x%x hwState=0x%x rspOp=%u cmdOp=%u\n",
++			uc_ver, uc_st, uc_rsp, uc_cmd);
++		if (uc_ver != 0 || uc_st != 0 || uc_rsp != 0) {
++			ipa3_ctx->uc_ctx.uc_loaded = true;
++			pr_info("ipa_uc warm-kexec: IPA uC already active in SRAM, setting uc_loaded=true\n");
++		}
++	}
++
+ 	IPADBG("IPA uC interface is initialized\n");
+ 	return 0;
+ 
+diff --git a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c
+index 5696a7c4b..e5d0fc302 100644
+--- a/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c
++++ b/techpack/dataipa/drivers/platform/msm/ipa/ipa_v3/rmnet_ipa.c
+@@ -3033,6 +3033,15 @@ static int ipa3_lcl_mdm_ssr_notifier_cb(struct notifier_block *this,
+ 			/* clean up cached QMI msg/handlers */
+ 			ipa3_qmi_service_exit();
+ 			ipa3_q6_pre_powerup_cleanup();
++		} else if (ipa3_uc_loaded_check()) {
++			static bool warm_q6_cleaned;
++			if (!warm_q6_cleaned) {
++				warm_q6_cleaned = true;
++				pr_info("ipa-wan warm-kexec: cleaning stale Stock Q6 IPA channels/tables before first modem boot\n");
++				ipa3_q6_pre_shutdown_cleanup();
++				ipa3_q6_pre_powerup_cleanup();
++				ipa3_update_ssr_state(false);
++			}
+ 		}
+ 		/* hold a proxy vote for the modem. */
+ 		ipa3_proxy_clk_vote(atomic_read(&rmnet_ipa3_ctx->is_ssr));

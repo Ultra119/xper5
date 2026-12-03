@@ -3,23 +3,24 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO="$(cd "$DIR/../.." && pwd)"
+REPO="$(cd "$DIR/../../.." && pwd)"
+SRC_DIR="$REPO/kexec/launcher/src"
 BIN_DIR="$REPO/prebuilt/kexec"
 OUT="$BIN_DIR/initrd_android.img"
 WORK="$(mktemp -d /tmp/initrd_and.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$BIN_DIR"
-[ -f "$BIN_DIR/busybox" ] || bash "$DIR/build_busybox.sh"
+[ -f "$BIN_DIR/busybox" ] || bash "$REPO/kexec/launcher/build_busybox.sh"
 mkdir -p "$WORK/bin" "$WORK/etc" \
          "$WORK/proc" "$WORK/sys" "$WORK/dev" \
          "$WORK/tmp" "$WORK/mnt" "$WORK/newroot" \
          "$WORK/sbin" "$WORK/usr/bin" "$WORK/usr/sbin"
 
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/nbd_client"     "$DIR/src/nbd_client.c"
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/dm_setup"       "$DIR/src/dm_setup.c"
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/qmi_dsd_enable" "$DIR/src/qmi_dsd_enable.c"
-aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$BIN_DIR/f2fs_pin_check"  "$DIR/src/f2fs_pin_check.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/nbd_client"     "$SRC_DIR/nbd_client.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/dm_setup"       "$SRC_DIR/dm_setup.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$WORK/bin/qmi_dsd_enable" "$SRC_DIR/qmi_dsd_enable.c"
+aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o "$BIN_DIR/f2fs_pin_check"  "$SRC_DIR/f2fs_pin_check.c"
 aarch64-linux-gnu-strip "$WORK/bin/nbd_client" "$WORK/bin/dm_setup" "$WORK/bin/qmi_dsd_enable" "$BIN_DIR/f2fs_pin_check"
 
 tr -d '\r' < "$DIR/boot_kexec.sh" > /tmp/boot_kexec_lf.sh && mv /tmp/boot_kexec_lf.sh "$DIR/boot_kexec.sh"

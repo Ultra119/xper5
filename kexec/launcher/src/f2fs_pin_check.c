@@ -40,6 +40,12 @@ static int verify_fiemap(int fd, uint64_t expected_size, uint64_t max_sectors) {
      * while F2FS_IOC_SET_PIN_FILE(1) returns >= 0 if pinned cleanly (or -EINVAL/-EAGAIN if not). */
     uint32_t pin = 1;
     int gc_fail = ioctl(fd, F2FS_IOC_SET_PIN_FILE, &pin);
+    if (gc_fail < 0 && errno == EAGAIN) {
+        /* F2FS background GC exceeded gc_pin_file_threshold; clear counter via pin=0 and re-pin */
+        uint32_t unpin = 0;
+        if (ioctl(fd, F2FS_IOC_SET_PIN_FILE, &unpin) == 0)
+            gc_fail = ioctl(fd, F2FS_IOC_SET_PIN_FILE, &pin);
+    }
     if (gc_fail < 0) {
         fprintf(stderr, "[-] ABORT: F2FS_IOC_SET_PIN_FILE(1) failed: %s\n", strerror(errno));
         return -1;

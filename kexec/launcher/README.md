@@ -1,40 +1,36 @@
 # kexec/launcher
 
-On-device launcher (`boot_kexec.sh`), C helper sources (`src/`), initrd sources (`initrd/`), and component build scripts for the Xperia 5 III `kexec` platform. End-user quick start is in the root [README.md](../../README.md).
+Shared static ARM64 C helpers (`src/`), shared minimal shell initrd (`initrd/init_shell.sh`), and shared component build scripts for the Xperia 5 III `kexec` platform. Profile-specific guest kernels, launchers (`boot_kexec.sh`), and Android initrd scripts live under `kexec/profiles/los24/` (active full Custom ROM track, LineageOS 24.0 / Android 17) and `kexec/profiles/los20-gsi/` (frozen LineageOS 20.0 / Android 13 GSI baseline). End-user quick start is in the root [README.md](../../README.md).
 
 ## Layout
 
 ```text
 kexec/launcher/
-├── boot_kexec.sh             # On-device kexec launcher (/data/kexec/boot_kexec.sh)
 ├── build_busybox.sh          # -> prebuilt/kexec/busybox (static ARM64 BusyBox)
 ├── build_dtb_patch.sh        # -> prebuilt/kexec/kexec_dtb_patch
-├── build_initrd_android.sh   # -> prebuilt/kexec/{f2fs_pin_check, initrd_android.img}
 ├── build_initrd_shell.sh     # -> prebuilt/kexec/initrd_shell.img
-├── prep_gsi_tools.sh         # Creates empty ext4 userdata/metadata/persist images on PC
 ├── src/
-│   ├── kexec_dtb_patch.c     # Carves 2 MB-aligned Gunyah Stage-2 secure holes out of /memory
-│   ├── f2fs_pin_check.c      # Pins & verifies ext4 images on Stock F2FS (FIEMAP) for --ufs boot
-│   ├── dm_setup.c            # Minimal DM ioctl (v4.41.0) tool for HWKM dm-default-key + dm-linear
-│   ├── nbd_client.c          # Minimal NBD client for PC USB-NBD (--android) boot
-│   └── dm_linear.c           # Early single-extent prototype (superseded by dm_setup.c)
+│   ├── kexec_dtb_patch.c     # Carves 2 MB-aligned Gunyah Stage-2 secure holes out of /memory (coalescing to <=67 banks)
+│   ├── f2fs_pin_check.c      # Pins & verifies ext4/erofs images on Stock F2FS (FIEMAP) for untethered UFS boot
+│   ├── dm_setup.c            # Minimal DM ioctl (v4.41.0) tool for HWKM dm-default-key + multi-partition dm-linear
+│   ├── patch_km_compat.c     # Dynamic ELF64 ARM64 PureSoft KeyMint RAM patcher for libkm_compat.so (A13–A17)
+│   ├── qmi_dsd_enable.c      # Static QMI DSD helper unlocking cellular data on warm-kexec Modem boot
+│   └── nbd_client.c          # Minimal NBD client for PC USB-NBD (--android) dev fallback
 └── initrd/
-    ├── init_android.sh       # Guest PID 1 initramfs script for Android GSI boot
-    ├── init_shell.sh         # Guest PID 1 initramfs script for minimal USB-serial BusyBox shell
-    ├── fstab.ufs             # First-stage fstab for untethered internal-UFS boot
-    └── fstab.nbd             # First-stage fstab for PC USB-NBD boot
+    └── init_shell.sh         # Shared guest PID 1 initramfs script for minimal USB-serial BusyBox shell
 ```
 
 ## Rebuilding
 
-Prerequisites (Linux / WSL2): `gcc-aarch64-linux-gnu`, `cpio`, `gzip`, and Clang 11 (for `kexec/mod/` and `kexec/kernel/`).
+Prerequisites (Linux / WSL2): `gcc-aarch64-linux-gnu`, `cpio`, `gzip`, `kmod` (`depmod`), and Clang 11 (for `kexec/mod/` and profile kernels).
 
 ```bash
-# Rebuild all kexec components (runs every component's build script):
-bash build.sh [--with-kernel]
+# Rebuild all shared tools and both profile initrds:
+bash build.sh [--profile all|los24|los20-gsi] [--with-kernel]
 
-# Or rebuild a single launcher component:
+# Or rebuild individual components:
 bash kexec/launcher/build_dtb_patch.sh
-bash kexec/launcher/build_initrd_android.sh
 bash kexec/launcher/build_initrd_shell.sh
+bash kexec/profiles/los24/build_initrd_android.sh
+bash kexec/profiles/los20-gsi/build_initrd_android.sh
 ```

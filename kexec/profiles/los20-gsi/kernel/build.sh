@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# kexec/kernel/build.sh - Build the 5.4 SM8350 warm-kexec guest kernel -> prebuilt/kexec/Image.xperia
+# kexec/profiles/los20-gsi/kernel/build.sh - Build the 5.4.229 SM8350 warm-kexec GSI guest kernel -> prebuilt/kexec/Image.xperia
 #
 # Usage:
-#   bash kexec/kernel/build.sh [--build-root DIR]
+#   bash kexec/profiles/los20-gsi/kernel/build.sh [--build-root DIR]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 PREBUILT="$REPO/prebuilt/kexec"
 
 if [ -n "${BUILD_ROOT:-}" ]; then

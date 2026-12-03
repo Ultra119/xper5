@@ -84,6 +84,21 @@ static int parse_secure_holes(const char *path, struct range *holes, int max_hol
             holes[nh - 1].end = raw[i].end;
         }
     }
+    /* Greedily merge smallest-gap holes so carved /memory banks stay <= 67 (<< Linux INIT_MEMBLOCK_REGIONS=128) */
+    while (nh > 64) {
+        int best = 0;
+        uint64_t best_gap = holes[1].start - holes[0].end;
+        for (int i = 1; i + 1 < nh; i++) {
+            uint64_t gap = holes[i + 1].start - holes[i].end;
+            if (gap < best_gap) {
+                best_gap = gap;
+                best = i;
+            }
+        }
+        holes[best].end = holes[best + 1].end;
+        memmove(&holes[best + 1], &holes[best + 2], (size_t)(nh - best - 2) * sizeof(struct range));
+        nh--;
+    }
     return nh;
 }
 

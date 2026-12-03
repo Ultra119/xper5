@@ -10,11 +10,12 @@ root/apk/build/
 root/apk/app/build/
 root/apk/app/src/main/jniLibs/
 root/apk/app/src/main/assets/
-kexec/launcher/src/dm_linear
 kexec/launcher/src/dm_setup
 kexec/launcher/src/f2fs_pin_check
 kexec/launcher/src/kexec_dtb_patch
 kexec/launcher/src/nbd_client
+kexec/launcher/src/patch_km_compat
+kexec/launcher/src/qmi_dsd_enable
 dumps_*/
 backups/
 xperia_dump/

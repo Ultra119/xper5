@@ -9,9 +9,6 @@ PREBUILT="$REPO/prebuilt/kexec"
 FDT="${FDT_DIR:-/root/kexec-build/guest_kernel/scripts/dtc/libfdt}"
 FDT_SRCS="$FDT/fdt.c $FDT/fdt_ro.c $FDT/fdt_rw.c $FDT/fdt_wip.c $FDT/fdt_sw.c $FDT/fdt_strerror.c $FDT/fdt_addresses.c"
 
-tr -d '\r' < "$DIR/boot_kexec.sh" > /tmp/boot_kexec.sh.lf && mv /tmp/boot_kexec.sh.lf "$DIR/boot_kexec.sh"
-chmod +x "$DIR/boot_kexec.sh"
-
 mkdir -p "$PREBUILT"
 aarch64-linux-gnu-gcc -static -Os -Wall -I"$FDT" "$DIR/src/kexec_dtb_patch.c" $FDT_SRCS -o "$PREBUILT/kexec_dtb_patch"
 aarch64-linux-gnu-strip "$PREBUILT/kexec_dtb_patch"

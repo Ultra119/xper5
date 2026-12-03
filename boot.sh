@@ -2,8 +2,9 @@
 # boot.sh - Trigger on-device /data/kexec/boot_kexec.sh over USB ADB
 #
 # Usage:
-#   bash boot.sh --ufs                 # Boot Android GSI standalone from internal UFS (/data/kexec_gsi/)
-#   bash boot.sh --ufs --stage-only    # Dry-run verify UFS staging (no reboot)
+#   bash boot.sh --rom                 # Boot installed Custom ROM standalone from /data/kexec_os/
+#   bash boot.sh --rom --stage-only    # Dry-run verify Custom ROM staging (no reboot)
+#   bash boot.sh --ufs                 # Boot Android GSI/ROM standalone from internal UFS
 #   bash boot.sh --ufs --hold          # Pause in initrd telnet (192.168.7.2:2323) before switch_root
 #   bash boot.sh --shell               # Boot minimal BusyBox USB-serial shell
 #   bash boot.sh --android             # Boot Android GSI over PC USB-NBD (kexec/host/nbd_server.py)
@@ -26,7 +27,7 @@ else
 fi
 
 if [ $# -eq 0 ]; then
-    echo "Usage: $0 [--ufs|--shell|--android] [--stage-only|--boot] [--hold] [--diag] [extra boot_kexec.sh args]"
+    echo "Usage: $0 [--rom|--ufs|--shell|--android] [--stage-only|--boot] [--hold] [--diag] [extra boot_kexec.sh args]"
     exit 0
 fi
 
@@ -34,11 +35,11 @@ STAGE_ONLY=0
 ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
-        --shell)      ;; # default initrd_shell.img in boot_kexec.sh
+        --shell)      ARGS+=(--shell) ;;
         --stage-only) STAGE_ONLY=1; ARGS+=(--stage-only) ;;
         --boot)       STAGE_ONLY=0 ;;
         -h|--help)
-            echo "Usage: $0 [--ufs|--shell|--android] [--stage-only|--boot] [--hold] [--diag] [extra boot_kexec.sh args]"
+            echo "Usage: $0 [--rom|--ufs|--shell|--android] [--stage-only|--boot] [--hold] [--diag] [extra boot_kexec.sh args]"
             exit 0 ;;
         *)            ARGS+=("$1") ;;
     esac
