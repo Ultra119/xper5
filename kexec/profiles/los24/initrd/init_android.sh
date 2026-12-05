@@ -244,11 +244,17 @@ DHCPEOF
         $BB touch /dev/.kexec_udhcpd.leases
         "$KBB" udhcpd -f /dev/.kexec_udhcpd.conf >/dev/kmsg 2>&1 &
         log "USB_IF=$USB_IF configured at 192.168.7.2/24 (table 255 pinned) + udhcpd offering 192.168.7.1"
-        # Live /dev/kmsg stream to PC kmsg_receiver:10810 (from t=0.000s, survives switch_root)
+        # Live /dev/kmsg stream to PC kmsg_receiver:10810 (from t=0.000s, survives switch_root; backs off cleanly if no receiver)
         (
-            while true; do
-                "$KBB" cat /dev/kmsg 2>/dev/null | "$KBB" nc 192.168.7.1 10810 2>/dev/null || true
-                "$KBB" sleep 1
+            kmsg_fails=0
+            while [ "$kmsg_fails" -lt 20 ]; do
+                if "$KBB" nc -z -w 1 192.168.7.1 10810 2>/dev/null; then
+                    kmsg_fails=0
+                    "$KBB" cat /dev/kmsg 2>/dev/null | "$KBB" nc 192.168.7.1 10810 2>/dev/null || true
+                else
+                    kmsg_fails=$((kmsg_fails + 1))
+                fi
+                "$KBB" sleep 3
             done
         ) &
     else
@@ -520,6 +526,7 @@ for rc in \
     /newroot/vendor/etc/init/android.hardware.boot@1.1-service.rc \
     /newroot/vendor/etc/init/android.hardware.boot-service.qti.rc \
     /newroot/vendor/etc/init/android.hardware.biometrics.fingerprint@2.1-service-rbs.rc \
+    /newroot/vendor/etc/init/dataqti.rc \
     /newroot/vendor/etc/init/qseecomd.rc \
     /newroot/vendor/etc/init/vendor.qti.hardware.qseecom@1.0-service.rc \
     /newroot/vendor/etc/init/vendor.qti.hardware.soter@1.0-service.rc \
@@ -544,6 +551,16 @@ for rc in \
     /newroot/vendor/etc/init/trigger_ffu.rc \
     /newroot/vendor/etc/init/nv_updater.rc; do
     [ -f "$rc" ] && $BB mount --bind /dev/.kexec_ovl/empty.rc "$rc"
+done
+
+# Mask fingerprint feature XML while fingerprint HAL is masked so Android 17's
+# HidlToAidlSensorAdapter does not spin system_server/hwservicemanager/logd at >100% CPU in idle!
+$BB printf '<?xml version="1.0" encoding="utf-8"?>\n<permissions></permissions>\n' > /dev/.kexec_ovl/empty_permissions.xml
+$BB chmod 644 /dev/.kexec_ovl/empty_permissions.xml
+for pxml in \
+    /newroot/vendor/etc/permissions/android.hardware.fingerprint.xml \
+    /newroot/odm/etc/permissions/android.hardware.fingerprint.xml; do
+    [ -f "$pxml" ] && $BB mount --bind /dev/.kexec_ovl/empty_permissions.xml "$pxml"
 done
 
 # Mask VINTF manifests for masked HALs so hwservicemanager returns nullptr immediately
@@ -671,18 +688,20 @@ $BB mount --move /sys  /newroot/sys
 # 1) Native-root telnetd on port 2324 + COM4 (/dev/ttyGS0) directly inside Android root namespace!
 # 2) Keeps usb0 192.168.7.2/24, RT_TABLE_LOCAL (255) routes, pref 100/101 ip rules, and
 #    iptables ACCEPT alive using RAM BusyBox so Android netd's "32000: unreachable" NEVER cuts off NBD!
-/newroot/dev/.kexec_bin/busybox chroot /newroot /dev/.kexec_bin/sh -c '
+NATIVE_USB="$NATIVE_USB" /newroot/dev/.kexec_bin/busybox chroot /newroot /dev/.kexec_bin/sh -c '
     BB=/dev/.kexec_bin/busybox
     export PATH=/system/bin:/vendor/bin:/dev/.kexec_bin
-    "$BB" telnetd -p 2324 -l /dev/.kexec_bin/sh 2>/dev/null || true
-    if [ -c /dev/ttyGS0 ]; then
-        (
-            while true; do
-                "$BB" stty -F /dev/ttyGS0 115200 cs8 -cstopb -parenb echo icrnl onlcr 2>/dev/null || true
-                "$BB" setsid /dev/.kexec_bin/sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1
-                "$BB" sleep 1
-            done
-        ) &
+    if [ "${NATIVE_USB:-0}" -eq 0 ]; then
+        "$BB" telnetd -p 2324 -l /dev/.kexec_bin/sh 2>/dev/null || true
+        if [ -c /dev/ttyGS0 ]; then
+            (
+                while true; do
+                    "$BB" stty -F /dev/ttyGS0 115200 cs8 -cstopb -parenb echo icrnl onlcr 2>/dev/null || true
+                    "$BB" setsid /dev/.kexec_bin/sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1
+                    "$BB" sleep 1
+                done
+            ) &
+        fi
     fi
     ticks=0
     rmt_started=0
@@ -763,10 +782,16 @@ $BB mount --move /sys  /newroot/sys
                 /system/bin/iptables -C OUTPUT -o usb0 -j ACCEPT 2>/dev/null || /system/bin/iptables -I OUTPUT 1 -o usb0 -j ACCEPT 2>/dev/null || true
             fi
         fi
+        if [ "${NATIVE_USB:-0}" -eq 1 ] && [ "$ticks" -ge 120 ] && [ "$rmt_started" -eq 1 ]; then
+            boot_done=$(/system/bin/getprop sys.boot_completed 2>/dev/null || true)
+            if [ "$boot_done" = "1" ] && { [ "$dsd_enabled" -eq 1 ] || [ "$ticks" -ge 280 ]; }; then
+                break
+            fi
+        fi
         if [ "$ticks" -lt 240 ]; then
             "$BB" usleep 250000 2>/dev/null || "$BB" sleep 1
         else
-            "$BB" sleep 2
+            "$BB" sleep 5
         fi
     done
 ' </dev/null >/dev/null 2>&1 &
