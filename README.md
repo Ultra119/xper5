@@ -53,7 +53,7 @@ bash root.sh
 
 ## 2. Booting a Custom Kernel via `kexec` (Minimal Kernel + Shell)
 
-Compiled binaries (`Image.rom`, `rom_modules.tar.gz`, `initrd_rom.img`, `Image.xperia`, `initrd_android.img`, `initrd_shell.img`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest) — either let `bash deploy.sh` download them automatically, or grab the single **`xper5-prebuilts-all-in-one.zip`** and unzip it at the repo root.
+Compiled binaries (`Image.rom`, `rom_modules.tar.gz`, `initrd_rom.img`, `ckb_key_fetch`, `Image.xperia`, `initrd_android.img`, `initrd_shell.img`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest) — either let `bash deploy.sh` download them automatically, or grab the single **`xper5-prebuilts-all-in-one.zip`** and unzip it at the repo root.
 
 ```bash
 # 1. Deploy to /data/kexec/ (auto-downloads latest release assets if needed; pass --kernel /path/to/Image for your own kernel):
@@ -158,7 +158,7 @@ Status legend: **Yes** = verified working, **No** = not working / masked in curr
 | Vibration / Haptics (`cs40l2x`) | **Yes** | **Yes** | Works |
 | Notification LED | **Yes** | **Yes** | Works |
 | USB MTP & USB ADB | **Yes** | **Yes** | Native `ffs.mtp` + `ffs.adb` (`VID_0FCE`); `adbd` running |
-| Camera / CDSP (`subsys6`) | **No** | **No** | Camera HAL & CDSP masked (`camera.ko`/`sony_camera.ko` + 10 `/dev/v4l-subdev*` probe cleanly on LOS 24.0) |
+| Camera / CDSP (`subsys6`) & CVP (`evass`) | **Yes** | **No** | Full Sony Camera Provider HAL (`vendor.somc.hardware.camera.provider@1.0-service`, 5 cameras, Spectra `CAMERA_ICP.elf`, Excalibur AI/SNPE on `cdsp:ONLINE:0` + `evass:ONLINE:0`, RAM-only CKB key & RAM TA `miscta`, 0 crashes) on LOS 24.0; masked on frozen LOS 20.0 GSI |
 | Modem / SIM / Cellular (4G LTE+) | **Yes** | **Yes** | `subsys8: modem` `ONLINE` (`crash_count=0`), SIM `LOADED`, 4G LTE+ CA (`lifecell`), Voice/SMS/Data |
 | Audio / Sound (Speaker / Mic / 3.5 mm) | **Yes** | **Yes** | Q6 `apr_audio_svc` + `lahaina-mtp-snd-card` (CS35L41 + WCD938x Jack) + `audioserver` live |
 | Battery Readings / Gauge | **Yes** | **Yes** | ADSP `pmic_glink` (`%`, `uV`, `temp`, status) |

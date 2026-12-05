@@ -14,6 +14,8 @@ kexec/launcher/
 │   ├── f2fs_pin_check.c      # Pins & verifies ext4/erofs images on Stock F2FS (FIEMAP) for untethered UFS boot
 │   ├── dm_setup.c            # Minimal DM ioctl (v4.41.0) tool for HWKM dm-default-key + multi-partition dm-linear
 │   ├── patch_km_compat.c     # Dynamic ELF64 ARM64 PureSoft KeyMint RAM patcher for libkm_compat.so (A13–A17)
+│   ├── ckb_key_fetch.c       # Zero-NDK Bionic helper fetching Stock secd camera CKB key into RAM-only overlay
+│   ├── patch_ckb.c           # Dynamic ELF64 ARM64 RAM patcher for Sony libsomc_chokoballkeymgr.so (Camera AI/SNPE)
 │   ├── qmi_dsd_enable.c      # Static QMI DSD helper unlocking cellular data on warm-kexec Modem boot
 │   └── nbd_client.c          # Minimal NBD client for PC USB-NBD (--android) dev fallback
 └── initrd/

@@ -106,12 +106,14 @@ if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_
         $BB usleep 200000 2>/dev/null || $BB sleep 1
     fi
     SLPI_SUBSYS=""
+    CDSP_SUBSYS=""
     for s in /sys/bus/msm_subsys/devices/subsys*; do
         sname="$($BB cat "$s/name" 2>/dev/null)"
-        if [ "$sname" = "adsp" ] || [ "$sname" = "slpi" ] || [ "$sname" = "modem" ]; then
+        if [ "$sname" = "adsp" ] || [ "$sname" = "slpi" ] || [ "$sname" = "cdsp" ] || [ "$sname" = "modem" ]; then
             $BB echo related > "$s/restart_level" 2>/dev/null || true
             log "Set $s ($sname) restart_level=$($BB cat "$s/restart_level" 2>/dev/null)"
             [ "$sname" = "slpi" ] && SLPI_SUBSYS="$s"
+            [ "$sname" = "cdsp" ] && CDSP_SUBSYS="$s"
         fi
     done
     log "Early ADSP warm-kexec boot starting..."
@@ -146,6 +148,16 @@ if [ -b /dev/sda57 ] && $BB mount -t vfat -o ro,shortname=lower /dev/sda57 /mnt_
             $BB usleep 200000 2>/dev/null || $BB sleep 1
         done
         log "SLPI state=$($BB cat "$SLPI_SUBSYS/state" 2>/dev/null)"
+    fi
+    if [ -w /sys/kernel/boot_cdsp/boot ] && [ -n "$CDSP_SUBSYS" ]; then
+        log "Early CDSP warm-kexec boot starting..."
+        $BB echo 1 > /sys/kernel/boot_cdsp/boot 2>/dev/kmsg || true
+        w=0
+        while [ "$w" -lt 15 ] && [ "$($BB cat "$CDSP_SUBSYS/state" 2>/dev/null)" != "ONLINE" ]; do
+            w=$((w + 1))
+            $BB usleep 200000 2>/dev/null || $BB sleep 1
+        done
+        log "CDSP state=$($BB cat "$CDSP_SUBSYS/state" 2>/dev/null)"
     fi
     $BB rm -f /lib/firmware
     $BB umount /mnt_fw 2>/dev/null || true
@@ -312,6 +324,8 @@ if [ "$UFS_MODE" -eq 1 ]; then
         fi
     done
 
+    # Preserve ephemeral camera CKB key in initrd tmpfs until /vendor is mounted, then wipe /etc/kexec_ufs
+    [ -f /etc/kexec_ufs/ckb.bin ] && $BB mv -f /etc/kexec_ufs/ckb.bin /tmp/.kexec_ckb.bin 2>/dev/null || true
     # Immediately wipe ephemeral HWKM key from initramfs RAM
     $BB rm -rf /etc/kexec_ufs
 
@@ -518,17 +532,12 @@ for rc in \
     /newroot/vendor/etc/init/vendor.semc.hardware.secd@1.1-service.rc \
     /newroot/vendor/etc/init/android.hardware.identity-service-qti.rc \
     /newroot/vendor/etc/init/android.hardware.drm@1.3-service.widevine.rc \
-    /newroot/vendor/etc/init/vendor.somc.hardware.camera.provider@1.0-service.rc \
     /newroot/vendor/etc/init/vendor.qti.adsprpc-guestos-service.rc \
     /newroot/vendor/etc/init/vendor.qti.audio-adsprpc-service.rc \
-    /newroot/vendor/etc/init/vendor.qti.cdsprpc-service.rc \
     /newroot/vendor/etc/init/keymasterd.rc \
     /newroot/vendor/etc/init/android.hardware.keymaster@4.1-service-qti.rc \
     /newroot/vendor/etc/init/android.hardware.gatekeeper@1.0-service-qti.rc \
     /newroot/vendor/etc/init/wait_for_keymaster.rc \
-    /newroot/vendor/etc/init/vendor.somc.hardware.miscta-somc.rc \
-    /newroot/vendor/etc/init/vendor.somc.hardware.miscta@1.0-service.rc \
-    /newroot/vendor/etc/init/vendor.somc.hardware.aidlmiscta-somc.rc \
     /newroot/vendor/etc/init/lota.rc \
     /newroot/vendor/etc/init/init.sony.idd.rc \
     /newroot/vendor/etc/init/vendor_flash_recovery.rc \
@@ -552,9 +561,7 @@ fi
 for mf in \
     /newroot/vendor/etc/vintf/manifest/android.hardware.boot@1.1.xml \
     /newroot/vendor/etc/vintf/manifest/boot-service.qti.xml \
-    /newroot/vendor/etc/vintf/manifest/manifest_android.hardware.drm@1.3-service.widevine.xml \
-    /newroot/vendor/etc/vintf/manifest/vendor.somc.hardware.camera.provider.manifest.xml \
-    /newroot/vendor/etc/vintf/manifest/vendor.somc.hardware.aidlmiscta-somc.xml; do
+    /newroot/vendor/etc/vintf/manifest/manifest_android.hardware.drm@1.3-service.widevine.xml; do
     [ -f "$mf" ] && $BB mount --bind /dev/.kexec_ovl/empty_manifest.xml "$mf"
 done
 for vmf in /newroot/vendor/etc/vintf/manifest.xml /newroot/vendor/etc/vintf/manifest_lahaina.xml; do
@@ -566,7 +573,7 @@ for vmf in /newroot/vendor/etc/vintf/manifest.xml /newroot/vendor/etc/vintf/mani
                 buf = buf $0 "\n"
                 if (/<\/hal>/) {
                     in_hal=0
-                    if (buf !~ /android\.hardware\.(gatekeeper|keymaster|identity|camera\.provider|biometrics\.fingerprint)|vendor\.egistec\.hardware\.fingerprint|vendor\.semc\.hardware\.(secd|ifaa)|vendor\.somc\.hardware\.(security\.secd|ifaa|miscta|aidlmiscta)|vendor\.qti\.hardware\.(qseecom|soter|qteeconnector|secureprocessor|trustedui|tui_comm|eid|camera\.postproc)/) {
+                    if (buf !~ /android\.hardware\.(gatekeeper|keymaster|identity|biometrics\.fingerprint)|vendor\.egistec\.hardware\.fingerprint|vendor\.semc\.hardware\.(secd|ifaa)|vendor\.somc\.hardware\.(security\.secd|ifaa)|vendor\.qti\.hardware\.(qseecom|soter|qteeconnector|secureprocessor|trustedui|tui_comm|eid)/) {
                         printf "%s", buf
                     }
                     buf=""
@@ -579,6 +586,19 @@ for vmf in /newroot/vendor/etc/vintf/manifest.xml /newroot/vendor/etc/vintf/mani
         $BB mount --bind "/dev/.kexec_ovl/$bname" "$vmf"
     fi
 done
+
+# Dynamic volatile-RAM patch on /vendor/lib64/libsomc_chokoballkeymgr.so:
+# Injects the ephemeral 48-byte decrypted CKB key (fetched from Stock secd@1.1 into RAM overlay)
+# so Sony Excalibur camera AI/SNPE plugins (ObjectDet/FaceDet/ColorCtrl/HDR) run on CDSP without qseecomd!
+if [ -f /tmp/.kexec_ckb.bin ] && [ -f /newroot/vendor/lib64/libsomc_chokoballkeymgr.so ] && [ -x /bin/patch_ckb ]; then
+    $BB cp /newroot/vendor/lib64/libsomc_chokoballkeymgr.so /dev/.kexec_ovl/libsomc_chokoballkeymgr.so
+    if /bin/patch_ckb /dev/.kexec_ovl/libsomc_chokoballkeymgr.so /tmp/.kexec_ckb.bin 2>/dev/kmsg; then
+        $BB chmod 644 /dev/.kexec_ovl/libsomc_chokoballkeymgr.so
+        $BB mount --bind /dev/.kexec_ovl/libsomc_chokoballkeymgr.so /newroot/vendor/lib64/libsomc_chokoballkeymgr.so
+        log "Bind-mounted RAM-patched libsomc_chokoballkeymgr.so (zero TrustZone / zero disk storage)"
+    fi
+fi
+$BB rm -f /tmp/.kexec_ckb.bin
 
 # Dynamic 4-byte volatile RAM patch on /system/lib64/libkm_compat.so (Android 13-17):
 # Changes `cbz w0, <target>` -> `tbz w0, #1, <target>` inside KeyMintDevice::createKeyMintDevice()
@@ -673,11 +693,11 @@ $BB mount --move /sys  /newroot/sys
         "$BB" chmod 0666 /dev/dri/card0 /dev/dri/renderD128 /dev/kgsl-3d0 /dev/ion /dev/uio0 /dev/loop2 /dev/loop3 /dev/loop4 /dev/loop5 /dev/loop6 2>/dev/null || true
         "$BB" chown 1000:1000 /dev/loop7 2>/dev/null || true
         "$BB" chmod 0660 /dev/loop7 2>/dev/null || true
-        "$BB" chmod 0660 /dev/input/event* /dev/snd/* /dev/sensors /dev/qvr_external_sensor_ioctl /dev/video* /dev/media* /dev/btfmslim /dev/pn553 /dev/ipa /dev/ipaNatTable /dev/ipa_odl_ctl /dev/ipa_adpl /dev/wwan_ioctl /dev/smd11 /dev/smdcntl8 2>/dev/null || true
+        "$BB" chmod 0660 /dev/input/event* /dev/snd/* /dev/sensors /dev/qvr_external_sensor_ioctl /dev/video* /dev/v4l-subdev* /dev/media* /dev/synx_device /dev/btfmslim /dev/pn553 /dev/ipa /dev/ipaNatTable /dev/ipa_odl_ctl /dev/ipa_adpl /dev/wwan_ioctl /dev/smd11 /dev/smdcntl8 2>/dev/null || true
         "$BB" chown 1000:1000 /dev/subsys_* /dev/uio0 2>/dev/null || true
         "$BB" chmod 0640 /dev/subsys_* 2>/dev/null || true
         "$BB" chown 1001:1001 /dev/ipa /dev/ipaNatTable /dev/ipa_odl_ctl /dev/wwan_ioctl /dev/smd11 /dev/smdcntl8 2>/dev/null || true
-        "$BB" chmod 0664 /dev/adsprpc-smd* 2>/dev/null || true
+        "$BB" chmod 0666 /dev/adsprpc-smd* 2>/dev/null || true
         # Zero-race RAM-EFS redirection: pin bootdevice/by-name/{modemst1,modemst2,fsc,fsg} -> /dev/loop2..5 before starting rmt_storage!
         if [ -d /dev/block/bootdevice/by-name ]; then
             for dir in /dev/block/bootdevice/by-name /dev/block/by-name; do

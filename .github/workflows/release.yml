@@ -103,7 +103,7 @@ jobs:
             # kexec-launcher: trigger on shared launcher/profile initrd change, rom-kernel rebuild, OR missing asset
             if match '^(kexec/launcher/|kexec/profiles/(los24|los20-gsi)/(build_initrd_android\.sh|initrd/|boot_kexec\.sh)|device/sog05-5\.4\.210/live_pdx214\.dtb$)' \
                || [ "$RK_ROM" = "true" ] \
-               || ! has_asset kexec_dtb_patch || ! has_asset f2fs_pin_check || ! has_asset initrd_android.img || ! has_asset initrd_rom.img || ! has_asset initrd_shell.img || ! has_asset busybox; then
+               || ! has_asset kexec_dtb_patch || ! has_asset f2fs_pin_check || ! has_asset ckb_key_fetch || ! has_asset initrd_android.img || ! has_asset initrd_rom.img || ! has_asset initrd_shell.img || ! has_asset busybox; then
               KL=true
             fi
 
@@ -289,6 +289,7 @@ jobs:
             prebuilt/kexec/busybox
             prebuilt/kexec/kexec_dtb_patch
             prebuilt/kexec/f2fs_pin_check
+            prebuilt/kexec/ckb_key_fetch
             prebuilt/kexec/initrd_android.img
             prebuilt/kexec/initrd_rom.img
             prebuilt/kexec/initrd_shell.img
@@ -622,7 +623,7 @@ jobs:
           fi
 
           # Arrange zip into prebuilt/{kexec,root}/ so unzipping at repo root works directly
-          for f in Image.rom rom_modules.tar.gz initrd_rom.img Image.xperia busybox f2fs_pin_check initrd_android.img initrd_shell.img kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so; do
+          for f in Image.rom rom_modules.tar.gz initrd_rom.img ckb_key_fetch Image.xperia busybox f2fs_pin_check initrd_android.img initrd_shell.img kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so; do
             [ -f "zip_raw/$f" ] && cp -f "zip_raw/$f" "zip_tree/prebuilt/kexec/$f"
           done
           for f in app-arm64-v8a-release.apk exploit_static kernelsu.ko; do

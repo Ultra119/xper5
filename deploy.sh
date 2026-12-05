@@ -96,6 +96,9 @@ download_release_asset() {
 # Ensure all required kexec prebuilt binaries exist (download missing ones from GitHub Release)
 mkdir -p "$PREBUILT"
 REQUIRED_FILES=(busybox f2fs_pin_check "$DEFAULT_INITRD_NAME" initrd_shell.img kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so)
+if [ "$PROFILE" != "los20-gsi" ]; then
+    REQUIRED_FILES+=(ckb_key_fetch)
+fi
 for f in "${REQUIRED_FILES[@]}"; do
     if [ "$FORCE_DL" -eq 1 ] || [ ! -f "$PREBUILT/$f" ]; then
         download_release_asset "$f" "$PREBUILT/$f"
@@ -160,6 +163,7 @@ cp -f $TMP_REMOTE/* $TARGET/
 rm -rf $TMP_REMOTE
 sed -i \"s/\r\$//\" $TARGET/boot_kexec.sh
 chmod 755 $TARGET/boot_kexec.sh $TARGET/busybox $TARGET/f2fs_pin_check $TARGET/kexec $TARGET/kexec_dtb_patch
+[ -f $TARGET/ckb_key_fetch ] && chmod 755 $TARGET/ckb_key_fetch || true
 chmod 644 $TARGET/*.ko $TARGET/redir.so $TARGET/*.dtb $TARGET/*.img $TARGET/$DEFAULT_KERNEL_NAME
 ls -lh $TARGET
 '"

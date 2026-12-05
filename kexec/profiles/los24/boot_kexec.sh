@@ -113,6 +113,22 @@ else
     echo "[*] Mode: STAY-ALIVE (Gunyah WDT disabled for permanent guest boot)"
 fi
 
+# 3a. Fetch ephemeral Sony camera CKB key into RAM-only staging BEFORE snapshotting secure pages
+# (calling Stock secd@1.1 here guarantees /proc/kexec_secure_pages does not change during staging)
+UFS_TMP="/dev/.kexec_ufs_stage"
+rm -rf "$UFS_TMP"
+if [ "$UFS_MODE" -eq 1 ] && [ -x "$KDIR/ckb_key_fetch" ]; then
+    mkdir -p "$UFS_TMP/etc/kexec_ufs"
+    chmod 700 "$UFS_TMP"
+    if LD_LIBRARY_PATH=/vendor/lib64 "$KDIR/ckb_key_fetch" "$UFS_TMP/etc/kexec_ufs/ckb.bin" >/dev/null 2>&1; then
+        echo "[+] Fetched ephemeral camera CKB key into RAM-only overlay (0 bytes on disk)"
+        sleep 1
+    else
+        rm -f "$UFS_TMP/etc/kexec_ufs/ckb.bin"
+        echo "[!] WARN: ckb_key_fetch failed (camera AI plugins may be unavailable)"
+    fi
+fi
+
 # 3b. Blank stock display before snapshotting secure pages when booting
 # Prevents active SDE MDP DMA (qsmmuv500-tbu mnoc_hf_0_tbu) & late display secure allocs!
 if [ "$DO_BOOT" -eq 1 ]; then
@@ -134,8 +150,6 @@ DTB_FLAGS=""
 
 # 4b. Internal-UFS mode (--ufs): verify pinned FIEMAP extents & stage ephemeral HWKM key in RAM tmpfs only
 STAGE_INITRD="$INITRD"
-UFS_TMP="/dev/.kexec_ufs_stage"
-rm -rf "$UFS_TMP"
 if [ "$UFS_MODE" -eq 1 ]; then
     echo "[*] Internal-UFS mode ($OS_TYPE): verifying pinned images in $OS_DIR and staging RAM-only overlay..."
     for req in "$KDIR/f2fs_pin_check" "$KDIR/busybox" /proc/kexec_dm_key; do
