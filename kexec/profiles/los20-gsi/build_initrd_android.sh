@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# build_initrd_android.sh - Build f2fs_pin_check, nbd_client, dm_setup and pack prebuilt/kexec/initrd_android.img
+# build_initrd_android.sh - Build f2fs_pin_check, nbd_client, dm_setup and pack prebuilt/kexec/initrd_los20gsi.img
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$DIR/../../.." && pwd)"
 SRC_DIR="$REPO/kexec/launcher/src"
 BIN_DIR="$REPO/prebuilt/kexec"
-OUT="$BIN_DIR/initrd_android.img"
+OUT="$BIN_DIR/initrd_los20gsi.img"
 WORK="$(mktemp -d /tmp/initrd_and.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 

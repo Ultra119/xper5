@@ -6,14 +6,14 @@
 #   su -c "/data/kexec/boot_kexec.sh"                 # Safe default: stage in RAM only
 #   su -c "/data/kexec/boot_kexec.sh --boot"          # Stage + execute kexec -e (stay-alive)
 #   su -c "/data/kexec/boot_kexec.sh --diag --boot"   # 22s auto-warm-reset ramoops capture
-#   su -c "/data/kexec/boot_kexec.sh --kernel /data/kexec/Image.xperia --initrd /data/kexec/initrd_shell.img --boot"
+#   su -c "/data/kexec/boot_kexec.sh --kernel /data/kexec/Image.los24rom --initrd /data/kexec/initrd_shell.img --boot"
 
 set -e
 
 KDIR="/data/kexec"
 OS_DIR="/data/kexec_os"
-KERNEL="$KDIR/Image.rom"
-INITRD="$KDIR/initrd_rom.img"
+KERNEL="$KDIR/Image.los24rom"
+INITRD="$KDIR/initrd_los24rom.img"
 STOCK_DTB="$KDIR/live_pdx214.dtb"
 PATCHED_DTB="$KDIR/live_pdx214_kexec.dtb"
 EXTRA_CMD="console=pstore-1 panic=0 nokaslr ignore_loglevel printk.devkmsg=on"
@@ -33,7 +33,7 @@ while [ $# -gt 0 ]; do
         --stage-only)  DO_BOOT=0 ;;
         --diag)        DIAG_MODE=1 ;;
         --shell)       ANDROID_MODE=0; UFS_MODE=0; INITRD="$KDIR/initrd_shell.img"; USER_SET_INITRD=1 ;;
-        --android)     ANDROID_MODE=1; UFS_MODE=0; INITRD="$KDIR/initrd_rom.img"; USER_SET_INITRD=1 ;;
+        --android)     ANDROID_MODE=1; UFS_MODE=0; INITRD="$KDIR/initrd_los24rom.img"; USER_SET_INITRD=1 ;;
         --ufs|--rom)   UFS_MODE=1; ANDROID_MODE=1 ;;
         --hold)        UFS_HOLD=1 ;;
         --os-dir|--gsi-dir) OS_DIR="$2"; shift ;;
@@ -60,16 +60,32 @@ if [ "$UFS_MODE" -eq 1 ]; then
         OS_DIR="/data/kexec_gsi"
     fi
     if [ -f "$OS_DIR/os.conf" ]; then
+        CLI_KERNEL="$KERNEL"
+        CLI_INITRD="$INITRD"
         # shellcheck disable=SC1090
         . "$OS_DIR/os.conf"
         [ -n "${TYPE:-}" ] && OS_TYPE="$TYPE"
-        [ "$USER_SET_KERNEL" -eq 0 ] && [ -n "${KERNEL:-}" ] && [ -f "$KERNEL" ] && KERNEL="$KERNEL"
-        [ "$USER_SET_INITRD" -eq 0 ] && [ -n "${INITRD:-}" ] && [ -f "$INITRD" ] && INITRD="$INITRD"
+        if [ "$USER_SET_KERNEL" -eq 1 ]; then
+            KERNEL="$CLI_KERNEL"
+        elif [ -z "${KERNEL:-}" ] || [ ! -f "$KERNEL" ]; then
+            [ -f "$KDIR/Image.los24rom" ] && KERNEL="$KDIR/Image.los24rom"
+        fi
+        if [ "$USER_SET_INITRD" -eq 1 ]; then
+            INITRD="$CLI_INITRD"
+        elif [ -z "${INITRD:-}" ] || [ ! -f "$INITRD" ]; then
+            [ -f "$KDIR/initrd_los24rom.img" ] && INITRD="$KDIR/initrd_los24rom.img"
+        fi
     elif [ ! -f "$OS_DIR/vendor.img" ]; then
         OS_TYPE="gsi"
         RO_PARTS="system"
-        [ "$USER_SET_KERNEL" -eq 0 ] && [ -f "$KDIR/Image.xperia" ] && KERNEL="$KDIR/Image.xperia"
-        [ "$USER_SET_INITRD" -eq 0 ] && [ -f "$KDIR/initrd_android.img" ] && INITRD="$KDIR/initrd_android.img"
+        if [ "$USER_SET_KERNEL" -eq 0 ]; then
+            if [ -f "$KDIR/Image.los20gsi" ]; then KERNEL="$KDIR/Image.los20gsi"
+            elif [ -f "$KDIR/Image.xperia" ]; then KERNEL="$KDIR/Image.xperia"; fi
+        fi
+        if [ "$USER_SET_INITRD" -eq 0 ]; then
+            if [ -f "$KDIR/initrd_los20gsi.img" ]; then INITRD="$KDIR/initrd_los20gsi.img"
+            elif [ -f "$KDIR/initrd_android.img" ]; then INITRD="$KDIR/initrd_android.img"; fi
+        fi
     fi
     echo "[*] Guest OS: dir=$OS_DIR type=$OS_TYPE kernel=$KERNEL initrd=$INITRD"
 fi

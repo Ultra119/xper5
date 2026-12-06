@@ -6,12 +6,12 @@
 #   su -c "/data/kexec/boot_kexec.sh"                 # Safe default: stage in RAM only
 #   su -c "/data/kexec/boot_kexec.sh --boot"          # Stage + execute kexec -e (stay-alive)
 #   su -c "/data/kexec/boot_kexec.sh --diag --boot"   # 22s auto-warm-reset ramoops capture
-#   su -c "/data/kexec/boot_kexec.sh --kernel /data/kexec/Image.xperia --initrd /data/kexec/initrd_shell.img --boot"
+#   su -c "/data/kexec/boot_kexec.sh --kernel /data/kexec/Image.los20gsi --initrd /data/kexec/initrd_shell.img --boot"
 
 set -e
 
 KDIR="/data/kexec"
-KERNEL="$KDIR/Image.xperia"
+KERNEL="$KDIR/Image.los20gsi"
 INITRD="$KDIR/initrd_shell.img"
 STOCK_DTB="$KDIR/live_pdx214.dtb"
 PATCHED_DTB="$KDIR/live_pdx214_kexec.dtb"
@@ -30,8 +30,8 @@ while [ $# -gt 0 ]; do
         --boot)        DO_BOOT=1 ;;
         --stage-only)  DO_BOOT=0 ;;
         --diag)        DIAG_MODE=1 ;;
-        --android)     ANDROID_MODE=1; INITRD="$KDIR/initrd_android.img" ;;
-        --ufs)         UFS_MODE=1; ANDROID_MODE=1; INITRD="$KDIR/initrd_android.img" ;;
+        --android)     ANDROID_MODE=1; INITRD="$KDIR/initrd_los20gsi.img" ;;
+        --ufs)         UFS_MODE=1; ANDROID_MODE=1; INITRD="$KDIR/initrd_los20gsi.img" ;;
         --hold)        UFS_HOLD=1 ;;
         --gsi-dir)     GSI_DIR="$2"; shift ;;
         --disable-qmp) DISABLE_QMP=1 ;;

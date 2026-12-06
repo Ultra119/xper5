@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kexec/profiles/los24/kernel/build.sh - Build the 5.4.302 SM8350 warm-kexec Custom ROM guest kernel + modules
-# -> prebuilt/kexec/Image.rom + prebuilt/kexec/rom_modules.tar.gz
+# -> prebuilt/kexec/Image.los24rom + prebuilt/kexec/modules_los24rom.tar.gz
 #
 # Usage:
 #   bash kexec/profiles/los24/kernel/build.sh [--build-root DIR]
@@ -65,7 +65,7 @@ make -C "$GUEST_SRC" O="$GUEST_OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- 
     KCFLAGS="-Wno-error -Wno-declaration-after-statement" \
     -j"$JOBS" Image modules
 
-cp -f "$GUEST_OUT/arch/arm64/boot/Image" "$PREBUILT/Image.rom"
+cp -f "$GUEST_OUT/arch/arm64/boot/Image" "$PREBUILT/Image.los24rom"
 
 # Stage stripped flat modules directory + modules.dep/alias/softdep for /vendor_dlkm/lib/modules overlay
 rm -rf "$MOD_STAGE"
@@ -88,5 +88,5 @@ if command -v depmod >/dev/null 2>&1; then
     # Normalize modules.dep paths to Android /vendor_dlkm/lib/modules/<name>.ko layout
     sed -i 's|kernel/[^: ]*/||g; s|extra/[^: ]*/||g; s|\([^: ]*\.ko\)|/vendor_dlkm/lib/modules/\1|g' "$MOD_STAGE/flat/modules.dep" 2>/dev/null || true
 fi
-tar -czf "$PREBUILT/rom_modules.tar.gz" -C "$MOD_STAGE/flat" .
-ls -lh "$PREBUILT/Image.rom" "$PREBUILT/rom_modules.tar.gz"
+tar -czf "$PREBUILT/modules_los24rom.tar.gz" -C "$MOD_STAGE/flat" .
+ls -lh "$PREBUILT/Image.los24rom" "$PREBUILT/modules_los24rom.tar.gz"

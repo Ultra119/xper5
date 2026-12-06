@@ -50,12 +50,14 @@ done
 
 if [ "$PROFILE" = "los20-gsi" ]; then
     LAUNCHER="$REPO_ROOT/kexec/profiles/los20-gsi/boot_kexec.sh"
-    DEFAULT_KERNEL_NAME="Image.xperia"
-    DEFAULT_INITRD_NAME="initrd_android.img"
+    DEFAULT_KERNEL_NAME="Image.los20gsi"
+    DEFAULT_INITRD_NAME="initrd_los20gsi.img"
+    PROFILE_BUNDLE="xper5-los20gsi.zip"
 else
     LAUNCHER="$REPO_ROOT/kexec/profiles/los24/boot_kexec.sh"
-    DEFAULT_KERNEL_NAME="Image.rom"
-    DEFAULT_INITRD_NAME="initrd_rom.img"
+    DEFAULT_KERNEL_NAME="Image.los24rom"
+    DEFAULT_INITRD_NAME="initrd_los24rom.img"
+    PROFILE_BUNDLE="xper5-los24rom.zip"
 fi
 
 detect_github_repo() {
@@ -72,10 +74,9 @@ detect_github_repo() {
     fi
 }
 
-download_release_asset() {
+download_release_bundle() {
     local asset="$1"
-    local dest="$2"
-    local slug url
+    local slug url tmpzip
     slug="$(detect_github_repo)"
     if [ "${RELEASE_TAG}" = "latest" ]; then
         url="https://github.com/${slug}/releases/latest/download/${asset}"
@@ -83,33 +84,47 @@ download_release_asset() {
         url="https://github.com/${slug}/releases/download/${RELEASE_TAG}/${asset}"
     fi
     echo "[*] Downloading ${asset} from ${slug} (${RELEASE_TAG} release)..."
-    mkdir -p "$(dirname "$dest")"
-    if ! curl -fL --retry 3 -o "$dest.tmp" "$url"; then
-        rm -f "$dest.tmp"
+    tmpzip="$(mktemp /tmp/xper5_bundle.XXXXXX.zip)"
+    if ! curl -fL --retry 3 -o "$tmpzip" "$url"; then
+        rm -f "$tmpzip"
         echo "[-] Failed to download $url" >&2
         echo "    Either build locally with 'bash build.sh --with-kernel' or set GITHUB_REPO=owner/repo." >&2
         exit 1
     fi
-    mv -f "$dest.tmp" "$dest"
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -oq "$tmpzip" -d "$REPO_ROOT"
+    else
+        python3 -m zipfile -e "$tmpzip" "$REPO_ROOT"
+    fi
+    rm -f "$tmpzip"
 }
 
-# Ensure all required kexec prebuilt binaries exist (download missing ones from GitHub Release)
+# Ensure all required kexec prebuilt binaries exist (download missing bundles from GitHub Release)
 mkdir -p "$PREBUILT"
-REQUIRED_FILES=(busybox f2fs_pin_check "$DEFAULT_INITRD_NAME" initrd_shell.img kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so)
+CORE_FILES=(busybox f2fs_pin_check initrd_shell.img kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so)
 if [ "$PROFILE" != "los20-gsi" ]; then
-    REQUIRED_FILES+=(ckb_key_fetch)
+    CORE_FILES+=(ckb_key_fetch)
 fi
-for f in "${REQUIRED_FILES[@]}"; do
-    if [ "$FORCE_DL" -eq 1 ] || [ ! -f "$PREBUILT/$f" ]; then
-        download_release_asset "$f" "$PREBUILT/$f"
-    fi
+NEED_CORE="$FORCE_DL"
+for f in "${CORE_FILES[@]}"; do
+    [ -f "$PREBUILT/$f" ] || NEED_CORE=1
 done
+if [ "$NEED_CORE" -eq 1 ]; then
+    download_release_bundle "xper5-kexec-core.zip"
+fi
 
+NEED_PROFILE="$FORCE_DL"
+[ -f "$PREBUILT/$DEFAULT_INITRD_NAME" ] || NEED_PROFILE=1
+if [ -z "$KERNEL_IMG" ] && [ ! -f "$PREBUILT/$DEFAULT_KERNEL_NAME" ]; then
+    NEED_PROFILE=1
+fi
+if [ "$NEED_PROFILE" -eq 1 ]; then
+    download_release_bundle "$PROFILE_BUNDLE"
+fi
+
+REQUIRED_FILES=("${CORE_FILES[@]}" "$DEFAULT_INITRD_NAME")
 if [ -z "$KERNEL_IMG" ]; then
     KERNEL_IMG="$PREBUILT/$DEFAULT_KERNEL_NAME"
-    if [ "$FORCE_DL" -eq 1 ] || [ ! -f "$KERNEL_IMG" ]; then
-        download_release_asset "$DEFAULT_KERNEL_NAME" "$KERNEL_IMG"
-    fi
 fi
 
 if [ -n "${ADB:-}" ]; then
@@ -159,6 +174,7 @@ echo "[*] Pushing kernel image: $KERNEL_IMG -> $TARGET/$DEFAULT_KERNEL_NAME"
 
 "$ADB_BIN" shell "su -c '
 mkdir -p $TARGET
+rm -f $TARGET/Image.rom $TARGET/initrd_rom.img $TARGET/Image.xperia $TARGET/initrd_android.img
 cp -f $TMP_REMOTE/* $TARGET/
 rm -rf $TMP_REMOTE
 sed -i \"s/\r\$//\" $TARGET/boot_kexec.sh

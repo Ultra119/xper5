@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# kexec/profiles/los24/build_initrd_android.sh - Build tools and pack prebuilt/kexec/initrd_rom.img
+# kexec/profiles/los24/build_initrd_android.sh - Build tools and pack prebuilt/kexec/initrd_los24rom.img
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$DIR/../../.." && pwd)"
 SRC_DIR="$REPO/kexec/launcher/src"
 BIN_DIR="$REPO/prebuilt/kexec"
-OUT="$BIN_DIR/initrd_rom.img"
+OUT="$BIN_DIR/initrd_los24rom.img"
 WORK="$(mktemp -d /tmp/initrd_rom.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -55,7 +55,10 @@ ln -sf busybox "$WORK/bin/sh"
 tr -d '\r' < "$DIR/initrd/fstab.nbd"       > "$WORK/etc/fstab.nbd"
 tr -d '\r' < "$DIR/initrd/fstab.ufs"       > "$WORK/etc/fstab.ufs"
 tr -d '\r' < "$DIR/initrd/init_android.sh" > "$WORK/init"
-if [ -f "$BIN_DIR/rom_modules.tar.gz" ]; then
+if [ -f "$BIN_DIR/modules_los24rom.tar.gz" ]; then
+    cp "$BIN_DIR/modules_los24rom.tar.gz" "$WORK/etc/rom_modules.tar.gz"
+    echo "[*] Bundled matching ROM kernel modules ($BIN_DIR/modules_los24rom.tar.gz)"
+elif [ -f "$BIN_DIR/rom_modules.tar.gz" ]; then
     cp "$BIN_DIR/rom_modules.tar.gz" "$WORK/etc/rom_modules.tar.gz"
     echo "[*] Bundled matching ROM kernel modules ($BIN_DIR/rom_modules.tar.gz)"
 fi

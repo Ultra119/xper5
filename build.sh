@@ -3,8 +3,8 @@
 #
 # Usage:
 #   bash build.sh                           # Rebuild shared core + both profile initrds (los20-gsi & los24)
-#   bash build.sh --profile los24 --with-kernel     # Also rebuild Custom ROM 5.4.302 kernel + modules -> Image.rom
-#   bash build.sh --profile los20-gsi --with-kernel # Also rebuild frozen LOS 20 GSI 5.4.229 kernel -> Image.xperia
+#   bash build.sh --profile los24 --with-kernel     # Also rebuild Custom ROM 5.4.302 kernel + modules -> Image.los24rom
+#   bash build.sh --profile los20-gsi --with-kernel # Also rebuild frozen LOS 20 GSI 5.4.229 kernel -> Image.los20gsi
 #   bash build.sh --clean-mod               # Clean mod_src before building kexec_mod*.ko
 #   bash build.sh --build-root /path        # Custom workspace for kernel source trees
 set -euo pipefail

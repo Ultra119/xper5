@@ -19,16 +19,24 @@ KSU_KO="${WORKSPACE_DIR}/prebuilt/root/kernelsu.ko"
 if [ ! -f "$KSU_KO" ]; then
     SLUG="${GITHUB_REPO:-$(git -C "$WORKSPACE_DIR" remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#' || echo Ultra119/xper5)}"
     if [ "${RELEASE_TAG:-latest}" = "latest" ]; then
-        KSU_URL="https://github.com/${SLUG}/releases/latest/download/kernelsu.ko"
+        BUNDLE_URL="https://github.com/${SLUG}/releases/latest/download/xper5-root-cli.zip"
     else
-        KSU_URL="https://github.com/${SLUG}/releases/download/${RELEASE_TAG}/kernelsu.ko"
+        BUNDLE_URL="https://github.com/${SLUG}/releases/download/${RELEASE_TAG}/xper5-root-cli.zip"
     fi
-    echo "[*] Downloading kernelsu.ko from ${SLUG} (${RELEASE_TAG:-latest} release)..."
-    mkdir -p "$(dirname "$KSU_KO")"
-    curl -fL --retry 3 -o "$KSU_KO" "$KSU_URL" || {
+    echo "[*] Downloading xper5-root-cli.zip from ${SLUG} (${RELEASE_TAG:-latest} release)..."
+    TMP_ZIP="$(mktemp /tmp/xper5_root_cli.XXXXXX.zip)"
+    if curl -fL --retry 3 -o "$TMP_ZIP" "$BUNDLE_URL"; then
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -oq "$TMP_ZIP" -d "$WORKSPACE_DIR"
+        else
+            python3 -m zipfile -e "$TMP_ZIP" "$WORKSPACE_DIR"
+        fi
+    fi
+    rm -f "$TMP_ZIP"
+    if [ ! -f "$KSU_KO" ]; then
         echo "[-] Error: $KSU_KO not found locally and release download failed!"
         exit 1
-    }
+    fi
 fi
 
 echo "[*] Checking temporary root status..."

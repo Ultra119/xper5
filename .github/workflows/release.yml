@@ -76,7 +76,7 @@ jobs:
           if [ "$TARGET" = "all" ]; then
             KM=true; KL=true; RK_ROM=true; GK=true; RK=true; RE=true; RA=true
           elif [ "$TARGET" = "zip" ]; then
-            : # Skip all builds; publish job will repack existing release assets into xper5-prebuilts-all-in-one.zip
+            : # Skip all builds; publish job will repack existing release bundles into xper5-all-in-one.zip
           elif [ "$TARGET" = "kexec-mod" ]; then
             KM=true
           elif [ "$TARGET" = "kexec-launcher" ]; then
@@ -88,51 +88,51 @@ jobs:
           elif [ "$TARGET" = "root-suite" ]; then
             RK=true; RE=true; RA=true
           else
-            # kexec-mod: trigger on path change OR missing asset in 'latest' release
+            # kexec-mod: trigger on path change OR missing xper5-kexec-core.zip
             if match '^(kexec/mod/|device/sog05-5\.4\.210/(kernel_config|Module\.symvers|kheaders\.tar\.xz)$)' \
-               || ! has_asset kexec_mod.ko || ! has_asset kexec_mod_arm64.ko || ! has_asset redir.so || ! has_asset kexec; then
+               || ! has_asset xper5-kexec-core.zip; then
               KM=true
             fi
 
-            # los24rom-kernel: trigger on ROM kernel patch/config change OR missing Image.rom / rom_modules.tar.gz
+            # los24rom-kernel: trigger on ROM kernel patch/config change OR missing xper5-los24rom.zip
             if match '^kexec/profiles/los24/kernel/' \
-               || ! has_asset Image.rom || ! has_asset rom_modules.tar.gz; then
+               || ! has_asset xper5-los24rom.zip; then
               RK_ROM=true
             fi
 
-            # kexec-launcher: trigger on shared launcher/profile initrd change, los24rom-kernel rebuild, OR missing asset
+            # kexec-launcher: trigger on shared launcher/profile initrd change, los24rom-kernel rebuild, OR missing bundle
             if match '^(kexec/launcher/|kexec/profiles/(los24|los20-gsi)/(build_initrd_android\.sh|initrd/|boot_kexec\.sh)|device/sog05-5\.4\.210/live_pdx214\.dtb$)' \
                || [ "$RK_ROM" = "true" ] \
-               || ! has_asset kexec_dtb_patch || ! has_asset f2fs_pin_check || ! has_asset ckb_key_fetch || ! has_asset initrd_android.img || ! has_asset initrd_rom.img || ! has_asset initrd_shell.img || ! has_asset busybox; then
+               || ! has_asset xper5-kexec-core.zip || ! has_asset xper5-los24rom.zip || ! has_asset xper5-los20gsi.zip; then
               KL=true
             fi
 
-            # los20gsi-kernel: trigger on LOS 20 GSI kernel patch/config change OR missing Image.xperia
+            # los20gsi-kernel: trigger on LOS 20 GSI kernel patch/config change OR missing xper5-los20gsi.zip
             if match '^kexec/profiles/los20-gsi/kernel/' \
-               || ! has_asset Image.xperia; then
+               || ! has_asset xper5-los20gsi.zip; then
               GK=true
             fi
 
-            # root-ksu: trigger on ksu build/patch scripts or device headers change OR missing kernelsu.ko
+            # root-ksu: trigger on ksu build/patch scripts or device headers change OR missing xper5-root-cli.zip
             if match '^(root/ksu/(patch_ksu|resolve_symbols)\.py|device/sog05-5\.4\.210/(kernel_config|Module\.symvers|kheaders\.tar\.xz|kallsyms\.gz))$' \
-               || ! has_asset kernelsu.ko; then
+               || ! has_asset xper5-root-cli.zip; then
               RK=true
             fi
 
-            # root-exploit: trigger on root/exploit Makefile/src change OR missing exploit_static
-            if match '^root/exploit/(Makefile|src/)' || ! has_asset exploit_static; then
+            # root-exploit: trigger on root/exploit Makefile/src change OR missing xper5-root-cli.zip
+            if match '^root/exploit/(Makefile|src/)' || ! has_asset xper5-root-cli.zip; then
               RE=true
             fi
 
-            # root-apk: trigger on apk/kspatch change, upstream root rebuild, OR missing apk
-            if match '^(root/apk/|root/kspatch/)' || [ "$RK" = "true" ] || [ "$RE" = "true" ] || ! has_asset app-arm64-v8a-release.apk; then
+            # root-apk: trigger on apk/kspatch change, upstream root rebuild, OR missing xper5-root.apk
+            if match '^(root/apk/|root/kspatch/)' || [ "$RK" = "true" ] || [ "$RE" = "true" ] || ! has_asset xper5-root.apk; then
               RA=true
             fi
           fi
 
           ANY=false
           if [ "$KM" = "true" ] || [ "$KL" = "true" ] || [ "$RK_ROM" = "true" ] || [ "$GK" = "true" ] || [ "$RK" = "true" ] || [ "$RE" = "true" ] || [ "$RA" = "true" ] \
-             || [ "$TARGET" = "zip" ] || ! has_asset xper5-prebuilts-all-in-one.zip; then
+             || [ "$TARGET" = "zip" ] || ! has_asset xper5-all-in-one.zip; then
             ANY=true
           fi
 
@@ -222,7 +222,7 @@ jobs:
             "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r48/clang-r383902b1.tar.gz" \
             | tar -xz -C /tmp/clang-11
 
-      - name: Build Custom ROM kernel Image.rom & rom_modules.tar.gz (5.4.302)
+      - name: Build LOS 24 ROM kernel Image.los24rom & modules_los24rom.tar.gz (5.4.302)
         run: |
           CLANG_DIR=/tmp/clang-11/bin BUILD_ROOT=/tmp/kexec-build \
             bash kexec/profiles/los24/kernel/build.sh
@@ -231,8 +231,8 @@ jobs:
         with:
           name: dist-los24rom-kernel
           path: |
-            prebuilt/kexec/Image.rom
-            prebuilt/kexec/rom_modules.tar.gz
+            prebuilt/kexec/Image.los24rom
+            prebuilt/kexec/modules_los24rom.tar.gz
           if-no-files-found: error
 
   kexec-launcher:
@@ -247,26 +247,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
-            make curl tar bzip2 cpio gzip
+            make curl tar bzip2 cpio gzip unzip
 
-      - name: Download newly built rom_modules.tar.gz (if rebuilt)
+      - name: Download newly built modules_los24rom.tar.gz (if rebuilt)
         if: needs.detect.outputs.los24rom_kernel == 'true'
         uses: actions/download-artifact@v4
         with:
           name: dist-los24rom-kernel
           path: prebuilt/kexec
 
-      - name: Fetch unchanged rom_modules.tar.gz from latest release
+      - name: Fetch unchanged modules_los24rom.tar.gz from latest release
         if: needs.detect.outputs.los24rom_kernel != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p prebuilt/kexec
+          mkdir -p prebuilt/kexec /tmp/prev_los24
           for attempt in 1 2 3 4 5; do
-            gh release download -p rom_modules.tar.gz -D prebuilt/kexec --clobber && break
+            gh release download -p xper5-los24rom.zip -D /tmp/prev_los24 --clobber && break
             [ "$attempt" -eq 5 ] && exit 1
             sleep 5
           done
+          unzip -oq /tmp/prev_los24/xper5-los24rom.zip 'prebuilt/kexec/modules_los24rom.tar.gz' -d .
 
       - name: Sparse-checkout libfdt headers from kernel tree
         run: |
@@ -274,7 +275,7 @@ jobs:
             https://github.com/Skyler1n/android_kernel_sony_sm8350.git /tmp/fdt_tree
           git -C /tmp/fdt_tree sparse-checkout set scripts/dtc/libfdt
 
-      - name: Build busybox, kexec_dtb_patch, f2fs_pin_check & initrds
+      - name: Build busybox, kexec_dtb_patch, f2fs_pin_check, ckb_key_fetch & initrds
         run: |
           bash kexec/launcher/build_busybox.sh
           FDT_DIR=/tmp/fdt_tree/scripts/dtc/libfdt bash kexec/launcher/build_dtb_patch.sh
@@ -290,8 +291,8 @@ jobs:
             prebuilt/kexec/kexec_dtb_patch
             prebuilt/kexec/f2fs_pin_check
             prebuilt/kexec/ckb_key_fetch
-            prebuilt/kexec/initrd_android.img
-            prebuilt/kexec/initrd_rom.img
+            prebuilt/kexec/initrd_los20gsi.img
+            prebuilt/kexec/initrd_los24rom.img
             prebuilt/kexec/initrd_shell.img
           if-no-files-found: error
 
@@ -324,7 +325,7 @@ jobs:
             "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r48/clang-r383902b1.tar.gz" \
             | tar -xz -C /tmp/clang-11
 
-      - name: Build LOS 20 GSI guest kernel Image.xperia (5.4.229)
+      - name: Build LOS 20 GSI guest kernel Image.los20gsi (5.4.229)
         run: |
           CLANG_DIR=/tmp/clang-11/bin BUILD_ROOT=/tmp/kexec-build \
             bash kexec/profiles/los20-gsi/kernel/build.sh
@@ -332,7 +333,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dist-los20gsi-kernel
-          path: prebuilt/kexec/Image.xperia
+          path: prebuilt/kexec/Image.los20gsi
           if-no-files-found: error
 
   root-ksu:
@@ -516,14 +517,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p prebuilt/root
-          for f in kernelsu.ko exploit_static; do
-            [ -f "prebuilt/root/$f" ] && continue
+          if [ ! -f prebuilt/root/kernelsu.ko ] || [ ! -f prebuilt/root/exploit_static ]; then
+            mkdir -p /tmp/prev_root_cli
             for attempt in 1 2 3 4 5; do
-              gh release download -p "$f" -D prebuilt/root --clobber && break
+              gh release download -p xper5-root-cli.zip -D /tmp/prev_root_cli --clobber && break
               [ "$attempt" -eq 5 ] && exit 1
               sleep 5
             done
-          done
+            unzip -oq /tmp/prev_root_cli/xper5-root-cli.zip -d /tmp/prev_root_cli
+            for f in kernelsu.ko exploit_static; do
+              [ -f "prebuilt/root/$f" ] || cp -f "/tmp/prev_root_cli/prebuilt/root/$f" "prebuilt/root/$f"
+            done
+          fi
 
       - name: Install Android SDK & Gradle 8.9
         run: |
@@ -557,11 +562,12 @@ jobs:
           chmod +x "$DEST/libgl.so" "$DEST/libkspatch.so"
           cd root/apk
           gradle :app:assembleRelease --no-daemon --stacktrace
+          cp -f app/build/outputs/apk/release/app-arm64-v8a-release.apk "$GITHUB_WORKSPACE/prebuilt/root/xper5-root.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: dist-root-apk
-          path: root/apk/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          path: prebuilt/root/xper5-root.apk
           if-no-files-found: error
 
   publish:
@@ -588,12 +594,12 @@ jobs:
           path: release_assets
           merge-multiple: true
 
-      - name: Assemble xper5-prebuilts-all-in-one.zip & publish immutable release
+      - name: Assemble release bundles & publish immutable release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p release_assets zip_raw zip_tree/prebuilt/kexec zip_tree/prebuilt/root
+          mkdir -p release_assets stage/prebuilt/kexec stage/prebuilt/root prev_dl release_out
 
           retry() {
             local max="$1" delay="$2"; shift 2
@@ -606,32 +612,72 @@ jobs:
             done
           }
 
-          # Carry forward unchanged assets from the current Latest release (if any), skipping old zips
-          # and skipping any asset already freshly built in release_assets/
+          # Carry forward ONLY allowlisted bundle assets from the previous release (never stale loose files)
           PREV_TAG="$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)"
           if [ -n "$PREV_TAG" ]; then
-            echo "Carrying forward unchanged assets from previous release: $PREV_TAG"
-            for asset in $(gh release view "$PREV_TAG" --json assets --jq '.assets[].name' | grep -vE '^xper5-prebuilts(-all-in-one)?\.zip$' || true); do
-              [ -f "release_assets/$asset" ] && continue
-              retry 5 5 gh release download "$PREV_TAG" -p "$asset" -D zip_raw --clobber
+            echo "Checking carry-forward bundles from previous release: $PREV_TAG"
+            PREV_ASSETS="$(gh release view "$PREV_TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            has_prev() { echo "$PREV_ASSETS" | grep -qx "$1"; }
+
+            for z in xper5-root-cli.zip xper5-kexec-core.zip xper5-los24rom.zip xper5-los20gsi.zip; do
+              if has_prev "$z"; then
+                retry 5 5 gh release download "$PREV_TAG" -p "$z" -D prev_dl --clobber
+                unzip -oq "prev_dl/$z" -d stage
+              fi
             done
+            if has_prev xper5-root.apk; then
+              retry 5 5 gh release download "$PREV_TAG" -p xper5-root.apk -D stage/prebuilt/root --clobber
+            fi
           fi
 
-          # Overlay any freshly built artifacts from this run so zip_raw/ holds the complete asset set
-          if [ -n "$(ls -A release_assets 2>/dev/null)" ]; then
-            cp -f release_assets/* zip_raw/
-          fi
-
-          # Arrange zip into prebuilt/{kexec,root}/ so unzipping at repo root works directly
-          for f in Image.rom rom_modules.tar.gz initrd_rom.img ckb_key_fetch Image.xperia busybox f2fs_pin_check initrd_android.img initrd_shell.img kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so; do
-            [ -f "zip_raw/$f" ] && cp -f "zip_raw/$f" "zip_tree/prebuilt/kexec/$f"
+          # Overlay freshly built artifacts from this run onto stage/prebuilt/{kexec,root}/
+          for f in Image.los24rom modules_los24rom.tar.gz initrd_los24rom.img Image.los20gsi initrd_los20gsi.img initrd_shell.img busybox ckb_key_fetch f2fs_pin_check kexec kexec_dtb_patch kexec_mod.ko kexec_mod_arm64.ko redir.so; do
+            [ -f "release_assets/$f" ] && cp -f "release_assets/$f" "stage/prebuilt/kexec/$f"
           done
-          for f in app-arm64-v8a-release.apk exploit_static kernelsu.ko; do
-            [ -f "zip_raw/$f" ] && cp -f "zip_raw/$f" "zip_tree/prebuilt/root/$f"
+          for f in xper5-root.apk exploit_static kernelsu.ko; do
+            [ -f "release_assets/$f" ] && cp -f "release_assets/$f" "stage/prebuilt/root/$f"
           done
 
-          (cd zip_tree && zip -r -9 "$GITHUB_WORKSPACE/zip_raw/xper5-prebuilts-all-in-one.zip" prebuilt)
-          ls -lh zip_raw/
+          # Pack the 6 clean release assets (every .zip extracts directly to prebuilt/{kexec,root}/ at repo root)
+          pack_zip() {
+            local out="$1"; shift
+            local files=()
+            for p in "$@"; do
+              [ -f "stage/$p" ] && files+=("$p")
+            done
+            if [ "${#files[@]}" -gt 0 ]; then
+              (cd stage && zip -9 "$GITHUB_WORKSPACE/release_out/$out" "${files[@]}")
+            fi
+          }
+
+          [ -f stage/prebuilt/root/xper5-root.apk ] && cp -f stage/prebuilt/root/xper5-root.apk release_out/xper5-root.apk
+
+          pack_zip xper5-root-cli.zip \
+            prebuilt/root/kernelsu.ko \
+            prebuilt/root/exploit_static
+
+          pack_zip xper5-kexec-core.zip \
+            prebuilt/kexec/kexec_mod.ko \
+            prebuilt/kexec/kexec_mod_arm64.ko \
+            prebuilt/kexec/redir.so \
+            prebuilt/kexec/kexec \
+            prebuilt/kexec/busybox \
+            prebuilt/kexec/kexec_dtb_patch \
+            prebuilt/kexec/f2fs_pin_check \
+            prebuilt/kexec/ckb_key_fetch \
+            prebuilt/kexec/initrd_shell.img
+
+          pack_zip xper5-los24rom.zip \
+            prebuilt/kexec/Image.los24rom \
+            prebuilt/kexec/initrd_los24rom.img \
+            prebuilt/kexec/modules_los24rom.tar.gz
+
+          pack_zip xper5-los20gsi.zip \
+            prebuilt/kexec/Image.los20gsi \
+            prebuilt/kexec/initrd_los20gsi.img
+
+          (cd stage && zip -r -9 "$GITHUB_WORKSPACE/release_out/xper5-all-in-one.zip" prebuilt)
+          ls -lh release_out/
 
           # Immutable tag per commit (never force-pushed): build-YYYYMMDD-<short-sha>
           COMMIT_DATE="$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d HEAD)"
@@ -639,7 +685,17 @@ jobs:
 
           NOTES_FILE="$RUNNER_TEMP/release_notes.md"
           {
-            echo "Automated build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Download \`xper5-prebuilts-all-in-one.zip\` and unzip in the repo root (or let \`bash deploy.sh\` download individual assets automatically)."
+            echo "Automated build from \`${GITHUB_SHA::7}\` (${GITHUB_REF_NAME}). Every \`.zip\` extracts directly into \`prebuilt/\` at the repo root (\`deploy.sh\` and \`root.sh\` download only the bundle(s) they need automatically)."
+            echo ""
+            echo "### Release Assets"
+            echo "| Asset | Contents |"
+            echo "| :--- | :--- |"
+            echo "| \`xper5-root.apk\` | Standalone one-click Shizuku root APK (arm64-v8a) |"
+            echo "| \`xper5-root-cli.zip\` | Stock Android CLI root payloads (\`kernelsu.ko\`, \`exploit_static\`) |"
+            echo "| \`xper5-kexec-core.zip\` | Shared kexec LKMs, tools & minimal shell (\`kexec_mod*.ko\`, \`redir.so\`, \`kexec\`, \`busybox\`, \`kexec_dtb_patch\`, \`f2fs_pin_check\`, \`ckb_key_fetch\`, \`initrd_shell.img\`) |"
+            echo "| \`xper5-los24rom.zip\` | **LineageOS 24.0 (Android 17)** primary profile (\`Image.los24rom\`, \`initrd_los24rom.img\`, \`modules_los24rom.tar.gz\`) |"
+            echo "| \`xper5-los20gsi.zip\` | **LineageOS 20.0 (Android 13)** legacy GSI profile (\`Image.los20gsi\`, \`initrd_los20gsi.img\`) |"
+            echo "| \`xper5-all-in-one.zip\` | Complete bundle of all prebuilt assets above |"
             echo ""
             echo "### Changelog"
             if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG" ] && git rev-parse -q --verify "refs/tags/$PREV_TAG" >/dev/null 2>&1; then
@@ -670,7 +726,7 @@ jobs:
               --draft
           fi
 
-          for f in zip_raw/*; do
+          for f in release_out/*; do
             retry 5 5 gh release upload "$TAG" "$f" --clobber
           done
           retry 5 5 gh release edit "$TAG" --draft=false --latest --notes-file "$NOTES_FILE"

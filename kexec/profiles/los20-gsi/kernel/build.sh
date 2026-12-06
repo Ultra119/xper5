@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kexec/profiles/los20-gsi/kernel/build.sh - Build the 5.4.229 SM8350 warm-kexec GSI guest kernel -> prebuilt/kexec/Image.xperia
+# kexec/profiles/los20-gsi/kernel/build.sh - Build the 5.4.229 SM8350 warm-kexec GSI guest kernel -> prebuilt/kexec/Image.los20gsi
 #
 # Usage:
 #   bash kexec/profiles/los20-gsi/kernel/build.sh [--build-root DIR]
@@ -62,5 +62,5 @@ make -C "$GUEST_SRC" O="$GUEST_OUT" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- 
     KCFLAGS="-Wno-error -Wno-declaration-after-statement" \
     -j"$JOBS" Image
 
-cp -f "$GUEST_OUT/arch/arm64/boot/Image" "$PREBUILT/Image.xperia"
-ls -lh "$PREBUILT/Image.xperia"
+cp -f "$GUEST_OUT/arch/arm64/boot/Image" "$PREBUILT/Image.los20gsi"
+ls -lh "$PREBUILT/Image.los20gsi"

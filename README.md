@@ -38,7 +38,7 @@ Boot full multi-partition Custom ROMs (**LineageOS 24.0 / Android 17**, primary 
 You need root (`su`) on Stock Android before loading `kexec_mod*.ko`.
 
 **Option A — On-device APK:**
-1. Install [Shizuku](https://shizuku.rikka.app/), [BakaSU Manager](https://nightly.link/Baka-SU/BakaSU/workflows/build-manager/main/Manager-release.zip), and `app-arm64-v8a-release.apk` from [GitHub Releases](../../releases/latest).
+1. Install [Shizuku](https://shizuku.rikka.app/), [BakaSU Manager](https://nightly.link/Baka-SU/BakaSU/workflows/build-manager/main/Manager-release.zip), and `xper5-root.apk` from [GitHub Releases](../../releases/latest).
 2. Start Shizuku via Wireless Debugging.
 3. Open the root app, grant Shizuku permission, and tap **One-click root**.
 
@@ -46,7 +46,7 @@ You need root (`su`) on Stock Android before loading `kexec_mod*.ko`.
 ```bash
 bash root.sh
 ```
-*(Automatically downloads `kernelsu.ko` and `exploit_static` from GitHub Releases into `prebuilt/root/` if not already built locally.)*
+*(Automatically downloads and unpacks `xper5-root-cli.zip` from GitHub Releases into `prebuilt/root/` if not already built locally.)*
 
 > **Note:** Both `root.sh` and the One-click root app may require **2–3 attempts** to succeed. Keep the device **at rest** (idle and settled after boot), otherwise it can reboot during the process.
 
@@ -54,7 +54,7 @@ bash root.sh
 
 ## 2. Install & Boot LineageOS 24.0 (Android 17 — Primary Profile)
 
-Prebuilt kexec binaries (`Image.rom`, `rom_modules.tar.gz`, `initrd_rom.img`, `ckb_key_fetch`, `kexec_mod*.ko`, `kexec`, `redir.so`, `kexec_dtb_patch`, `f2fs_pin_check`, `busybox`) are built automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest). `deploy.sh` downloads any missing assets automatically (or unzip **`xper5-prebuilts-all-in-one.zip`** at the repo root).
+Prebuilt release bundles (`xper5-kexec-core.zip`, `xper5-los24rom.zip`, `xper5-los20gsi.zip`, `xper5-root-cli.zip`, `xper5-root.apk`, and `xper5-all-in-one.zip`) are published automatically by GitHub Actions into [GitHub Releases (`latest`)](../../releases/latest). `deploy.sh` downloads and extracts the required bundle(s) automatically (or unzip **`xper5-all-in-one.zip`** at the repo root).
 
 With Stock Android rooted (`su` active) and a standard `pdx214` LineageOS 24.0 OTA `.zip`:
 
@@ -131,8 +131,8 @@ bash build.sh --profile los24 --with-kernel
 bash kexec/mod/build.sh                                # kexec_mod_arm64.ko, kexec_mod.ko, redir.so
 bash kexec/launcher/build_dtb_patch.sh                 # kexec_dtb_patch
 bash kexec/launcher/build_initrd_shell.sh              # initrd_shell.img
-bash kexec/profiles/los24/build_initrd_android.sh      # ckb_key_fetch, f2fs_pin_check, initrd_rom.img
-bash kexec/profiles/los24/kernel/build.sh              # Image.rom + rom_modules.tar.gz (5.4.302)
+bash kexec/profiles/los24/build_initrd_android.sh      # ckb_key_fetch, f2fs_pin_check, initrd_los24rom.img
+bash kexec/profiles/los24/kernel/build.sh              # Image.los24rom + modules_los24rom.tar.gz (5.4.302)
 ```
 
 <details>
