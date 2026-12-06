@@ -16,8 +16,8 @@ on:
           - zip
           - kexec-mod
           - kexec-launcher
-          - rom-kernel
-          - guest-kernel
+          - los24rom-kernel
+          - los20gsi-kernel
           - root-suite
 
 permissions:
@@ -31,14 +31,14 @@ jobs:
   detect:
     runs-on: ubuntu-latest
     outputs:
-      kexec_mod:      ${{ steps.filter.outputs.kexec_mod }}
-      kexec_launcher: ${{ steps.filter.outputs.kexec_launcher }}
-      rom_kernel:     ${{ steps.filter.outputs.rom_kernel }}
-      guest_kernel:   ${{ steps.filter.outputs.guest_kernel }}
-      root_ksu:       ${{ steps.filter.outputs.root_ksu }}
-      root_exploit:   ${{ steps.filter.outputs.root_exploit }}
-      root_apk:       ${{ steps.filter.outputs.root_apk }}
-      any:            ${{ steps.filter.outputs.any }}
+      kexec_mod:       ${{ steps.filter.outputs.kexec_mod }}
+      kexec_launcher:  ${{ steps.filter.outputs.kexec_launcher }}
+      los24rom_kernel: ${{ steps.filter.outputs.los24rom_kernel }}
+      los20gsi_kernel: ${{ steps.filter.outputs.los20gsi_kernel }}
+      root_ksu:        ${{ steps.filter.outputs.root_ksu }}
+      root_exploit:    ${{ steps.filter.outputs.root_exploit }}
+      root_apk:        ${{ steps.filter.outputs.root_apk }}
+      any:             ${{ steps.filter.outputs.any }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,9 +81,9 @@ jobs:
             KM=true
           elif [ "$TARGET" = "kexec-launcher" ]; then
             KL=true
-          elif [ "$TARGET" = "rom-kernel" ]; then
+          elif [ "$TARGET" = "los24rom-kernel" ]; then
             RK_ROM=true
-          elif [ "$TARGET" = "guest-kernel" ]; then
+          elif [ "$TARGET" = "los20gsi-kernel" ]; then
             GK=true
           elif [ "$TARGET" = "root-suite" ]; then
             RK=true; RE=true; RA=true
@@ -94,20 +94,20 @@ jobs:
               KM=true
             fi
 
-            # rom-kernel: trigger on ROM kernel patch/config change OR missing Image.rom / rom_modules.tar.gz
+            # los24rom-kernel: trigger on ROM kernel patch/config change OR missing Image.rom / rom_modules.tar.gz
             if match '^kexec/profiles/los24/kernel/' \
                || ! has_asset Image.rom || ! has_asset rom_modules.tar.gz; then
               RK_ROM=true
             fi
 
-            # kexec-launcher: trigger on shared launcher/profile initrd change, rom-kernel rebuild, OR missing asset
+            # kexec-launcher: trigger on shared launcher/profile initrd change, los24rom-kernel rebuild, OR missing asset
             if match '^(kexec/launcher/|kexec/profiles/(los24|los20-gsi)/(build_initrd_android\.sh|initrd/|boot_kexec\.sh)|device/sog05-5\.4\.210/live_pdx214\.dtb$)' \
                || [ "$RK_ROM" = "true" ] \
                || ! has_asset kexec_dtb_patch || ! has_asset f2fs_pin_check || ! has_asset ckb_key_fetch || ! has_asset initrd_android.img || ! has_asset initrd_rom.img || ! has_asset initrd_shell.img || ! has_asset busybox; then
               KL=true
             fi
 
-            # guest-kernel: trigger on LOS 20 GSI kernel patch/config change OR missing Image.xperia
+            # los20gsi-kernel: trigger on LOS 20 GSI kernel patch/config change OR missing Image.xperia
             if match '^kexec/profiles/los20-gsi/kernel/' \
                || ! has_asset Image.xperia; then
               GK=true
@@ -139,15 +139,15 @@ jobs:
           {
             echo "kexec_mod=$KM"
             echo "kexec_launcher=$KL"
-            echo "rom_kernel=$RK_ROM"
-            echo "guest_kernel=$GK"
+            echo "los24rom_kernel=$RK_ROM"
+            echo "los20gsi_kernel=$GK"
             echo "root_ksu=$RK"
             echo "root_exploit=$RE"
             echo "root_apk=$RA"
             echo "any=$ANY"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Build plan: kexec_mod=$KM kexec_launcher=$KL rom_kernel=$RK_ROM guest_kernel=$GK root_ksu=$RK root_exploit=$RE root_apk=$RA any=$ANY"
+          echo "Build plan: kexec_mod=$KM kexec_launcher=$KL los24rom_kernel=$RK_ROM los20gsi_kernel=$GK root_ksu=$RK root_exploit=$RE root_apk=$RA any=$ANY"
 
   kexec-mod:
     needs: detect
@@ -193,9 +193,9 @@ jobs:
             prebuilt/kexec/kexec
           if-no-files-found: error
 
-  rom-kernel:
+  los24rom-kernel:
     needs: detect
-    if: needs.detect.outputs.rom_kernel == 'true'
+    if: needs.detect.outputs.los24rom_kernel == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -229,14 +229,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-rom-kernel
+          name: dist-los24rom-kernel
           path: |
             prebuilt/kexec/Image.rom
             prebuilt/kexec/rom_modules.tar.gz
           if-no-files-found: error
 
   kexec-launcher:
-    needs: [ detect, rom-kernel ]
+    needs: [ detect, los24rom-kernel ]
     if: always() && needs.detect.outputs.kexec_launcher == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-22.04
     steps:
@@ -250,14 +250,14 @@ jobs:
             make curl tar bzip2 cpio gzip
 
       - name: Download newly built rom_modules.tar.gz (if rebuilt)
-        if: needs.detect.outputs.rom_kernel == 'true'
+        if: needs.detect.outputs.los24rom_kernel == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: dist-rom-kernel
+          name: dist-los24rom-kernel
           path: prebuilt/kexec
 
       - name: Fetch unchanged rom_modules.tar.gz from latest release
-        if: needs.detect.outputs.rom_kernel != 'true'
+        if: needs.detect.outputs.los24rom_kernel != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -295,9 +295,9 @@ jobs:
             prebuilt/kexec/initrd_shell.img
           if-no-files-found: error
 
-  guest-kernel:
+  los20gsi-kernel:
     needs: detect
-    if: needs.detect.outputs.guest_kernel == 'true'
+    if: needs.detect.outputs.los20gsi_kernel == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -331,7 +331,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-guest-kernel
+          name: dist-los20gsi-kernel
           path: prebuilt/kexec/Image.xperia
           if-no-files-found: error
 
@@ -565,7 +565,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [ detect, kexec-mod, rom-kernel, kexec-launcher, guest-kernel, root-ksu, root-exploit, root-apk ]
+    needs: [ detect, kexec-mod, los24rom-kernel, kexec-launcher, los20gsi-kernel, root-ksu, root-exploit, root-apk ]
     if: always() && needs.detect.outputs.any == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
     steps:
@@ -576,9 +576,9 @@ jobs:
       - name: Download built artifacts from this run (if any)
         if: >-
           needs.detect.outputs.kexec_mod == 'true' ||
-          needs.detect.outputs.rom_kernel == 'true' ||
+          needs.detect.outputs.los24rom_kernel == 'true' ||
           needs.detect.outputs.kexec_launcher == 'true' ||
-          needs.detect.outputs.guest_kernel == 'true' ||
+          needs.detect.outputs.los20gsi_kernel == 'true' ||
           needs.detect.outputs.root_ksu == 'true' ||
           needs.detect.outputs.root_exploit == 'true' ||
           needs.detect.outputs.root_apk == 'true'
