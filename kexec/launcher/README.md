@@ -1,6 +1,6 @@
 # kexec/launcher
 
-Shared static ARM64 C helpers (`src/`), shared minimal shell initrd (`initrd/init_shell.sh`), and shared component build scripts for the Xperia 5 III `kexec` platform. Profile-specific guest kernels, launchers (`boot_kexec.sh`), and Android initrd scripts live under `kexec/profiles/los24/` (active full Custom ROM track, LineageOS 24.0 / Android 17) and `kexec/profiles/los20-gsi/` (frozen LineageOS 20.0 / Android 13 GSI baseline). End-user quick start is in the root [README.md](../../README.md).
+Shared static ARM64 C helpers (`src/`), minimal USB-serial shell initrd (`initrd/init_shell.sh`), and shared component build scripts for the Xperia 5 III `kexec` platform. The primary Custom ROM profile (LineageOS 24.0 / Android 17) lives in `kexec/profiles/los24/` (with the legacy frozen Android 13 GSI baseline in `kexec/profiles/los20-gsi/`). End-user quick start is in the root [README.md](../../README.md).
 
 ## Layout
 
@@ -27,12 +27,11 @@ kexec/launcher/
 Prerequisites (Linux / WSL2): `gcc-aarch64-linux-gnu`, `cpio`, `gzip`, `kmod` (`depmod`), and Clang 11 (for `kexec/mod/` and profile kernels).
 
 ```bash
-# Rebuild all shared tools and both profile initrds:
-bash build.sh [--profile all|los24|los20-gsi] [--with-kernel]
+# Rebuild shared tools and primary LOS 24.0 profile (pass --profile all for legacy los20-gsi too):
+bash build.sh --profile los24 [--with-kernel]
 
 # Or rebuild individual components:
 bash kexec/launcher/build_dtb_patch.sh
 bash kexec/launcher/build_initrd_shell.sh
 bash kexec/profiles/los24/build_initrd_android.sh
-bash kexec/profiles/los20-gsi/build_initrd_android.sh
 ```
