@@ -15,6 +15,11 @@ M_PROC=$($BB mount -t proc proc /proc 2>&1); RC_PROC=$?
 M_SYS=$($BB mount -t sysfs sysfs /sys 2>&1); RC_SYS=$?
 $BB mkdir -p /dev/socket /dev/block /dev/block/by-name /dev/input /dev/graphics /dev/selinux /dev/pts /dev/shm /dev/mapper /dev/.kexec_bin /dev/.kexec_ovl /dev/.kexec_empty_mods
 $BB chmod 755 /dev/socket /dev/block /dev/input /dev/graphics /dev/selinux
+# Pre-create /dev/device-mapper (10:236) before switch_root: kernel devtmpfs only creates
+# /dev/mapper/control, so without /dev/device-mapper ueventd's DeviceMapper::Instance() singleton
+# fails open() during /sys/block/dm-0 coldboot and caches fd_=-1 forever, leaving
+# /dev/block/mapper/by-uuid/* missing and stalling apexd --unmount-all ~142s on reboot!
+[ -c /dev/device-mapper ] || $BB mknod -m 600 /dev/device-mapper c 10 236 2>/dev/null || true
 $BB mount -t devpts devpts /dev/pts 2>/dev/null || true
 $BB mkdir -p /sys/kernel/config
 M_CFG=$($BB mount -t configfs none /sys/kernel/config 2>&1); RC_CFG=$?
